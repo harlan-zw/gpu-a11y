@@ -28,8 +28,10 @@ export interface DeepSpecialistScore {
 export type DeepTextScorer = (texts: readonly string[]) => Promise<DeepSpecialistScore[]>
 
 export interface DeepAuditorOptions {
-  /** Hugging Face model ID or local ONNX directory for the `accname-deep` WebGPU cross-encoder. */
+  /** Explicit local directory or Hugging Face model ID for `accname-deep` (also reads `GPU_A11Y_MODEL_PATH`). */
   accNameModel?: string
+  /** Alias for `accNameModel` when pointing at a local air-gapped ONNX directory. */
+  modelPath?: string
   /** Optional model ID or local directory for `aria-label-deep` (defaults to `lite` specialist which already hits 100% @ 0% FPR on holdout). */
   ariaLabelModel?: string
   /** Preferred execution device for `@huggingface/transformers` (`'webgpu'` | `'wasm'` | `'cpu'` | `'auto'`). */
@@ -116,27 +118,38 @@ async function createTransformersTextScorer(
     )
   }
 
+  const isBrowser = typeof window !== 'undefined'
   const pipe = await transformers.pipeline('text-classification', modelId, {
-    device: device === 'cpu' ? 'wasm' : device,
+    device: device === 'cpu' && isBrowser ? 'wasm' : device,
     dtype,
   })
 
   return async (texts: readonly string[]): Promise<DeepSpecialistScore[]> => {
     if (texts.length === 0)
       return []
-    const raw = await pipe([...texts], { top_k: null })
-    const rows = Array.isArray(raw[0]) ? raw : [raw]
-    return rows.map((scores: Array<{ label: string, score: number }>) => {
-      const okEntry = scores.find(s => s.label.toLowerCase() === 'ok' || s.label === 'LABEL_0')
-      const failProb = okEntry ? Math.max(0, Math.min(1, 1 - okEntry.score)) : 0
-      const topDefect = scores
-        .filter(s => s.label.toLowerCase() !== 'ok' && s.label !== 'LABEL_0')
-        .sort((a, b) => b.score - a.score)[0]
-      return {
-        failProb,
-        defect: (topDefect?.label as Exclude<AuditOutcome['defect'], 'ok'> | undefined) ?? 'ambiguous-in-context',
+    // Length-sorted micro-batches of 16 minimize padding overhead on both CPU and WebGPU.
+    const order = texts.map((_, i) => i).sort((a, b) => texts[a].length - texts[b].length)
+    const results: DeepSpecialistScore[] = Array.from({ length: texts.length })
+    const batchSize = 16
+    for (let start = 0; start < order.length; start += batchSize) {
+      const slice = order.slice(start, start + batchSize)
+      const batchTexts = slice.map(idx => texts[idx])
+      const raw = await pipe(batchTexts, { top_k: null })
+      const rows = Array.isArray(raw[0]) ? raw : [raw]
+      for (let j = 0; j < slice.length; j++) {
+        const scores = rows[j] as Array<{ label: string, score: number }>
+        const okEntry = scores.find(s => s.label.toLowerCase() === 'ok' || s.label === 'LABEL_0')
+        const failProb = okEntry ? Math.max(0, Math.min(1, 1 - okEntry.score)) : 0
+        const topDefect = scores
+          .filter(s => s.label.toLowerCase() !== 'ok' && s.label !== 'LABEL_0')
+          .sort((a, b) => b.score - a.score)[0]
+        results[slice[j]] = {
+          failProb,
+          defect: (topDefect?.label as Exclude<AuditOutcome['defect'], 'ok'> | undefined) ?? 'ambiguous-in-context',
+        }
       }
-    })
+    }
+    return results
   }
 }
 
@@ -163,8 +176,10 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
     return loaded._tag === 'Ok' ? loaded.value : undefined
   })()
 
+  const envModelPath = typeof process !== 'undefined' ? process.env?.GPU_A11Y_MODEL_PATH : undefined
+  const resolvedAccNameModel = options.modelPath ?? options.accNameModel ?? envModelPath
   const accNameScorer: DeepTextScorer | undefined = options.accNameScorer
-    ?? (options.accNameModel ? await createTransformersTextScorer(options.accNameModel, device, dtype) : undefined)
+    ?? (resolvedAccNameModel ? await createTransformersTextScorer(resolvedAccNameModel, device, dtype) : undefined)
 
   const ariaLabelScorer: DeepTextScorer | undefined = options.ariaLabelScorer
     ?? (options.ariaLabelModel ? await createTransformersTextScorer(options.ariaLabelModel, device, dtype) : undefined)
@@ -211,9 +226,14 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
       if (accNameScorer && pendingPrompts.length > 0) {
         const scored = await accNameScorer(pendingPrompts)
         for (let j = 0; j < pendingIdx.length; j++) {
+          const idx = pendingIdx[j]
+          const sample = normalized[idx]
           const score = scored[j]
           const defect = score.defect ?? 'ambiguous-in-context'
-          const outcome: AuditOutcome = score.failProb >= failTh
+          const isExtendedCaption = sample.role === 'img'
+            && defect === 'redundant-with-context'
+            && sample.context.adjacentVisibleTextNoSelf.length >= Math.max(400, sample.accName.length * 2.5)
+          const outcome: AuditOutcome = !isExtendedCaption && score.failProb >= failTh
             ? {
                 _tag: 'Flag',
                 status: 'fail',
@@ -223,24 +243,26 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
                 ruleId: 'gpu-a11y/accname-deep',
                 source: 'model',
               }
-            : score.failProb >= reviewTh
-              ? {
-                  _tag: 'Flag',
-                  status: 'review',
-                  defect,
-                  confidence: score.failProb,
-                  reason: score.reason ?? 'Review suggested by deep contextual accname cross-encoder',
-                  ruleId: 'gpu-a11y/accname-deep',
-                  source: 'model',
-                }
-              : {
-                  _tag: 'Pass',
-                  status: 'pass',
-                  defect: 'ok',
-                  confidence: 1 - score.failProb,
-                  reason: 'Passed deep contextual accname cross-encoder',
-                }
-          accOutcomes[pendingIdx[j]] = outcome
+            : !isExtendedCaption && score.failProb >= reviewTh
+                ? {
+                    _tag: 'Flag',
+                    status: 'review',
+                    defect,
+                    confidence: score.failProb,
+                    reason: score.reason ?? 'Review suggested by deep contextual accname cross-encoder',
+                    ruleId: 'gpu-a11y/accname-deep',
+                    source: 'model',
+                  }
+                : {
+                    _tag: 'Pass',
+                    status: 'pass',
+                    defect: 'ok',
+                    confidence: 1 - score.failProb,
+                    reason: isExtendedCaption
+                      ? 'Adjacent text is an extended description rather than a duplicate caption'
+                      : 'Passed deep contextual accname cross-encoder',
+                  }
+          accOutcomes[idx] = outcome
         }
       }
 

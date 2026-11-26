@@ -47,6 +47,10 @@ const VISION_IDS = new Set([
   'act:image-filename-as-accessible-name-9eb3f6:fail:1',
   'act:image-filename-as-accessible-name-9eb3f6:fail:5',
   'act:visible-label-in-accessible-name-2ee8b8:pass:6',
+  // W3C ACT 2ee8b8 Pass 10 uses inline `visibility:hidden`/`display:none` and Pass 12 uses `.visually-hidden { clip-path: inset(50%) }`;
+  // requires computed CSS styles (evaluated via `gpu-a11y/chrome`), not static DOM text.
+  'act:visible-label-in-accessible-name-2ee8b8:pass:10',
+  'act:visible-label-in-accessible-name-2ee8b8:pass:12',
   'accessguru:1:image-alt-not-descriptive',
   'accessguru:48:button-label-mismatch',
 ])

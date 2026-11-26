@@ -53,6 +53,9 @@ interface DomAttrEnrichment {
   tag?: string
   href?: string
   src?: string
+  name?: string
+  id?: string
+  autocomplete?: string
   placeholder?: string
   isDownload?: boolean
   lang?: string
@@ -295,6 +298,9 @@ async function fetchDomAttrsViaCdp(
             tag,
             href: attrs.href,
             src: attrs.src,
+            name: attrs.name,
+            id: attrs.id,
+            autocomplete: attrs.autocomplete,
             placeholder: attrs.placeholder,
             isDownload: 'download' in attrs,
             lang: attrs.lang,
@@ -356,13 +362,17 @@ export function extractFromAxTreeNodes(
       const explicitAriaLabel = getAriaLabelSource(node)
       const visibleLabel = explicitAriaLabel ? getVisibleTextFromSources(node) : undefined
 
+      const urlHint = mappedRole === 'input'
+        ? [attrs?.name, attrs?.id, attrs?.autocomplete].filter(Boolean).join(' ')
+        : (attrs?.href ?? attrs?.src ?? '')
+
       accNames.push({
         role: mappedRole,
         accName,
         selector,
         context: {
           adjacentVisibleTextNoSelf: adjacent,
-          urlHint: attrs?.href ?? attrs?.src ?? '',
+          urlHint,
           interactive,
           duplicateCount: 1,
           visibleLabel,
