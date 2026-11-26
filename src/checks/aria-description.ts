@@ -21,6 +21,7 @@ const VAGUE_ERROR_EXACT = new Set([
   'failed',
   'something went wrong',
   'an error occurred',
+  'an error has occurred',
   'please fix this',
   'fix this field',
   'check this field',
@@ -29,6 +30,8 @@ const VAGUE_ERROR_EXACT = new Set([
 ])
 
 const TRAILING_PUNCT_RE = /[.!]+$/
+const FILLER_PREFIX_RE = /^(?:please\s+)?(?:here\s+is\s+where\s+you\s+(?:put|enter|type|write|provide)|type(?:\s+in)?|enter|input|provide|fill(?:\s+in|\s+out)?|write|put)\s+(?:your|the|a|an)?\s*/
+const FILLER_SUFFIX_RE = /\s+(?:here|in\s+this\s+field|in\s+this\s+box|below)$/
 
 /** High-precision deterministic rules for `aria-describedby` and `aria-errormessage` text (Layer 1). */
 export function auditAriaDescriptionRules(input: AriaDescriptionInput): AuditOutcome {
@@ -59,13 +62,14 @@ export function auditAriaDescriptionRules(input: AriaDescriptionInput): AuditOut
     }
   }
 
-  if (labelLower.length >= 3 && descLower === labelLower) {
+  const strippedFiller = descLower.replace(FILLER_PREFIX_RE, '').replace(FILLER_SUFFIX_RE, '').trim()
+  if (labelLower.length >= 3 && (descLower === labelLower || (strippedFiller === labelLower && strippedFiller !== descLower))) {
     return {
       _tag: 'Flag',
       status: 'fail',
       defect: 'paraphrased-label-echo',
       confidence: 0.96,
-      reason: 'Description exactly repeats the field label without adding information',
+      reason: 'Description repeats the field label without adding helpful instructions',
       ruleId: 'gpu-a11y/aria-description-echo',
       source: 'rule',
     }

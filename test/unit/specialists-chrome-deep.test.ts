@@ -34,11 +34,21 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
 
     // aria-description: vague filler & exact echo vs helpful hint
     expect(auditAriaDescription({ description: 'Invalid input', fieldLabel: 'Email address' }).status).toBe('fail')
+    expect(auditAriaDescription({ description: 'An error has occurred', fieldLabel: 'Domain' }).status).toBe('fail')
     expect(auditAriaDescription({ description: 'Unable to process', fieldLabel: 'License key' }).status).toBe('fail')
     expect(auditAriaDescription({ description: 'Email address', fieldLabel: 'Email address' }).status).toBe('fail')
+    expect(auditAriaDescription({ description: 'Type in a search query', fieldLabel: 'Search query' }).status).toBe('fail')
+    expect(auditAriaDescription({ description: 'Here is where you put your password', fieldLabel: 'Password' }).status).toBe('fail')
     expect(auditAriaDescription({ description: 'Used only for billing receipts.', fieldLabel: 'Email address' }).status).toBe('pass')
 
-    // accname: multilingual generic links and hex hashes fail, while wizard/disclosure buttons pass
+    // accname: WCAG 2.5.3 word-boundary Label-in-Name, input slot mismatch, whitespace-only alt, and multilingual links
+    expect(auditAccName({ role: 'button', accName: 'Discover Italy', context: { visibleLabel: 'Discover It' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'button', accName: 'Download the specification', context: { visibleLabel: 'Download specification' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'button', accName: '1a', context: { visibleLabel: '1' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'button', accName: 'Hello ← world', context: { visibleLabel: 'Hello\u00AD +-|\u00AD▼' } }).status).toBe('pass')
+    expect(auditAccName({ role: 'input', accName: 'Date', context: { urlHint: 'fname' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'input', accName: 'First Name::', context: { urlHint: 'shipping-street' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'img', accName: ' ' }).status).toBe('fail')
     expect(auditAccName({ role: 'link', accName: 'cliquez ici', context: { urlHint: '/offre' } }).status).toBe('fail')
     expect(auditAccName({ role: 'link', accName: '詳細はこちら', context: { urlHint: '/detail' } }).status).toBe('fail')
     expect(auditAccName({ role: 'img', accName: '94251e110d24a4c2b6e6ce76e7203374' }).status).toBe('fail')
@@ -128,6 +138,10 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
         <nav aria-label="Footer navigation menu" />
         <div role="alert" aria-live="assertive">Copied to clipboard</div>
         <UAlert role="alert" title="Navigation unavailable" description="Retry to restore navigation."><UButton>Retry</UButton></UAlert>
+        <NuxtLink to="/page.md" aria-label="View as Markdown">
+          <span class="sm:hidden">Markdown</span>
+          <span class="hidden sm:inline">View as Markdown</span>
+        </NuxtLink>
       </template>`,
       vueConfig,
       { filename: 'Comp.vue' },
@@ -135,6 +149,8 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     const vueRules = new Set(vueMsgs.map(m => m.ruleId))
     expect(vueRules.has('gpu-a11y/aria-label')).toBe(true)
     expect(vueRules.has('gpu-a11y/aria-live')).toBe(true)
+    // Responsive Tailwind hidden-toggle spans must NOT falsely trigger WCAG 2.5.3 Label-in-Name
+    expect(vueRules.has('gpu-a11y/semantic-accname')).toBe(false)
     // UAlert with title/description props and an outage message must NOT be flagged as context-free "Retry"
     expect(vueMsgs.filter(m => m.ruleId === 'gpu-a11y/aria-live')).toHaveLength(1)
   })

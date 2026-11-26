@@ -12,9 +12,114 @@ const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 const CAMEL_ICON_ID_RE = /^(?:[a-z]{2,}[A-Z][a-z][A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?:Icon|Img|Image|Logo|Banner|Btn|Button))$/
 const REDUNDANT_PREFIX_RE = /^(?:image of|picture of|photo(?:graph)? of|graphic of|icon of|illustration of|screenshot of)\b/i
 const AI_SLOP_OPENER_RE = /^(?:a\s+(?:high[- ]resolution|photorealistic|minimalist|vibrant|detailed|stunning|close[- ]up|wide[- ]angle)\s+(?:photo(?:graph)?|image|illustration|render|depiction)|the\s+image\s+(?:shows|depicts|features|captures)|this\s+(?:image|photograph|picture)\s+(?:shows|depicts|features))/i
-const HTML_ENTITY_RE = /&(?:gt|lt|amp|quot|nbsp|#x?[0-9a-f]+);/gi
+const HTML_ENTITY_RE = /&(?:gt|lt|amp|quot|nbsp|times|divide|minus|plus|ndash|mdash|hellip|#x?[0-9a-f]+);/gi
 const PAREN_HINT_RE = /\([^)]*\)/g
-const NON_ALNUM_RE = /[^\p{L}\p{N}\s]+/gu
+const SOFT_HYPHEN_CTRL_RE = /[\u00AD\u200B-\u200D\uFEFF]/g
+const NON_ALNUM_RE = /[^a-z0-9\u00C0-\u024F\u3040-\u9FFF\s]+/g
+const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'with', 'by', 'is', 'are', 'be', 'from'])
+const SENTENCE_BREAK_RE = /[.!?]\s+[A-Z]/
+
+const GENERIC_INPUT_LABELS = new Set([
+  'info',
+  'menu',
+  'data',
+  'value',
+  'text',
+  'enter',
+  'item',
+  'detail',
+  'details',
+  'input',
+  'field',
+  'search here',
+  'heading',
+  'title',
+])
+
+type InputSlot = 'email' | 'phone' | 'date' | 'url' | 'address' | 'postal' | 'person_name' | 'password' | 'age' | 'card'
+
+const SINGLE_ALPHA_RE = /[a-z]/
+const TRAILING_LABEL_PUNCT_RE = /[:*]+$/g
+const SLOT_CLEAN_RE = /[^a-z0-9\s_-]+/g
+const FIELD_SPLIT_RE = /[^a-z0-9]+/
+const LABEL_EMAIL_RE = /\b(?:e-?mail|email\s*address)\b/
+const LABEL_PHONE_RE = /\b(?:phone|telephone|mobile|cell|tel)\b/
+const LABEL_PASSWORD_RE = /\b(?:password|passphrase|passcode)\b/
+const LABEL_CARD_RE = /\b(?:credit\s*card|card\s*number|debit\s*card|cvv|cvc)\b/
+const LABEL_DATE_RE = /\b(?:date\s*of\s*birth|birth\s*date|birthday|dob|date)\b/
+const LABEL_AGE_RE = /\b(?:age|years\s*old)\b/
+const LABEL_POSTAL_RE = /\b(?:zip\s*code|postal\s*code|postcode)\b/
+const LABEL_ADDRESS_RE = /\b(?:street|address|addr|city|state|country)\b/
+const LABEL_PERSON_NAME_RE = /\b(?:first\s*name|last\s*name|full\s*name|given\s*name|family\s*name|surname|your\s*name)\b/
+const LABEL_URL_RE = /\b(?:website|url|homepage|domain)\b/
+
+const FIELD_EMAIL_RE = /\b(?:email|e_mail|mail)\b/
+const FIELD_PHONE_RE = /\b(?:phone|tel|telephone|mobile)\b/
+const FIELD_PASSWORD_RE = /\b(?:password|passwd|pwd)\b/
+const FIELD_DATE_RE = /\b(?:dob|birthdate|birthday|bday)\b/
+const FIELD_AGE_RE = /\bage\b/
+const FIELD_POSTAL_RE = /\b(?:zip|zipcode|postal|postcode)\b/
+const FIELD_ADDRESS_RE = /\b(?:street|addr|address|address1|address2|city)\b/
+const FIELD_PERSON_NAME_RE = /\b(?:fname|lname|firstname|lastname|fullname|givenname|familyname|surname)\b/
+const FIELD_URL_RE = /\b(?:website|url|homepage)\b/
+
+function inferInputLabelSlot(text: string): InputSlot | undefined {
+  const s = text.toLowerCase().replace(SLOT_CLEAN_RE, ' ').replace(WS_RE, ' ').trim()
+  if (LABEL_EMAIL_RE.test(s))
+    return 'email'
+  if (LABEL_PHONE_RE.test(s))
+    return 'phone'
+  if (LABEL_PASSWORD_RE.test(s))
+    return 'password'
+  if (LABEL_CARD_RE.test(s))
+    return 'card'
+  if (LABEL_DATE_RE.test(s))
+    return 'date'
+  if (LABEL_AGE_RE.test(s))
+    return 'age'
+  if (LABEL_POSTAL_RE.test(s))
+    return 'postal'
+  if (LABEL_ADDRESS_RE.test(s))
+    return 'address'
+  if (LABEL_PERSON_NAME_RE.test(s))
+    return 'person_name'
+  if (LABEL_URL_RE.test(s))
+    return 'url'
+  return undefined
+}
+
+function inferFieldNameSlot(fieldHint: string): InputSlot | undefined {
+  const tokens = fieldHint.toLowerCase().split(FIELD_SPLIT_RE).filter(Boolean)
+  const joined = tokens.join(' ')
+  if (!joined)
+    return undefined
+  if (FIELD_EMAIL_RE.test(joined))
+    return 'email'
+  if (FIELD_PHONE_RE.test(joined))
+    return 'phone'
+  if (FIELD_PASSWORD_RE.test(joined))
+    return 'password'
+  if (FIELD_DATE_RE.test(joined))
+    return 'date'
+  if (FIELD_AGE_RE.test(joined))
+    return 'age'
+  if (FIELD_POSTAL_RE.test(joined))
+    return 'postal'
+  if (FIELD_ADDRESS_RE.test(joined))
+    return 'address'
+  if (FIELD_PERSON_NAME_RE.test(joined))
+    return 'person_name'
+  if (FIELD_URL_RE.test(joined))
+    return 'url'
+  return undefined
+}
+
+const COMPATIBLE_INPUT_SLOTS = new Set([
+  'address:postal',
+  'postal:address',
+  'date:age',
+  'age:date',
+])
 
 const GENERIC_ALT = new Set([
   'image',
@@ -103,14 +208,23 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
   }
 }
 
-function normalizeForLabelInName(input: string): string {
-  return input
+function normalizeForLabelInName(input: string, stripParenHints = false): string {
+  let s = input
+    .replace(SOFT_HYPHEN_CTRL_RE, '')
     .replace(HTML_ENTITY_RE, ' ')
-    .replace(PAREN_HINT_RE, ' ')
+  if (stripParenHints)
+    s = s.replace(PAREN_HINT_RE, ' ')
+  return s
+    .toLowerCase()
     .replace(NON_ALNUM_RE, ' ')
     .replace(WS_RE, ' ')
     .trim()
-    .toLowerCase()
+}
+
+function isContiguousWordMatch(haystack: string, needle: string): boolean {
+  if (!needle)
+    return true
+  return ` ${haystack} `.includes(` ${needle} `)
 }
 
 function pass(confidence = 0.85, reason = 'No deterministic rule triggered'): AuditOutcome {
@@ -133,8 +247,11 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   const name = normalizeText(sample.accName)
   const lower = name.toLowerCase()
   const adj = normalizeText(sample.context.adjacentVisibleTextNoSelf).toLowerCase()
-  if (!name)
+  if (!name) {
+    if (sample.role === 'img' && sample.accName.length > 0)
+      return flag('generic-placeholder', 'gpu-a11y/blank-alt', 'Image alt attribute contains only whitespace (use alt="" for decorative images)')
     return pass(0.5, 'Empty accessible name is outside semantic audit scope')
+  }
 
   // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6).
   if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
@@ -147,34 +264,61 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (SYMBOLS_ONLY_RE.test(name))
     return flag('generic-placeholder', 'gpu-a11y/symbols', 'Accessible name contains only symbols')
 
-  // WCAG 2.5.3 Label in Name check with punctuation, entities, and parenthetical hints stripped.
+  // WCAG 2.5.3 Label in Name: visible label must appear as a contiguous word-bounded substring of accName.
   if (sample.context.visibleLabel) {
-    const visibleClean = normalizeForLabelInName(sample.context.visibleLabel)
-    const nameClean = normalizeForLabelInName(name)
-    const visWords = visibleClean.split(' ').filter(w => w.length >= 2)
-    const nameWords = new Set(nameClean.split(' ').filter(w => w.length >= 2))
-    const shared = visWords.filter(w => nameWords.has(w)).length
-    if (visibleClean.length >= 2 && !nameClean.includes(visibleClean) && shared === 0)
+    const visibleClean = normalizeForLabelInName(sample.context.visibleLabel, true)
+    const nameClean = normalizeForLabelInName(name, false)
+    const isSingleAlphaIcon = visibleClean.length === 1 && SINGLE_ALPHA_RE.test(visibleClean)
+    if (visibleClean.length >= 1 && !isSingleAlphaIcon && !isContiguousWordMatch(nameClean, visibleClean))
       return flag('ambiguous-in-context', 'gpu-a11y/label-in-name', 'Accessible name does not contain the visible label (WCAG 2.5.3)')
   }
 
   if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4 && (lower === adj || adj.includes(lower)))
     return flag('redundant-with-context', 'gpu-a11y/exact-redundant', 'Image alt text duplicates adjacent visible text')
 
+  // Catch reordered full-content-word redundancy on short captions (e.g. "Black leather running shoes" vs "Leather Running Shoes in Black - $120").
+  if (sample.role === 'img' && adj.length >= 4 && adj.length <= Math.max(220, name.length * 2.5)) {
+    const nameTokens = lower.replace(NON_ALNUM_RE, ' ').trim().split(WS_RE).filter(t => t.length >= 2 && !STOPWORDS.has(t))
+    const adjTokenSet = new Set(adj.replace(NON_ALNUM_RE, ' ').trim().split(WS_RE).filter(t => t.length >= 2 && !STOPWORDS.has(t)))
+    if (nameTokens.length >= 3 && nameTokens.every(t => adjTokenSet.has(t)))
+      return flag('redundant-with-context', 'gpu-a11y/token-redundant', 'Image alt text repeats every content word of adjacent visible text')
+  }
+
   if (sample.role === 'img' && (GENERIC_ALT.has(lower) || REDUNDANT_PREFIX_RE.test(name)))
     return flag('generic-placeholder', 'gpu-a11y/generic-alt', 'Alt text uses a generic word or redundant media prefix')
 
-  if ((sample.role === 'heading' || sample.role === 'input') && (GENERIC_ALT.has(lower) || lower === 'heading' || lower === 'title' || lower === 'input' || lower === 'field' || lower === 'search here'))
-    return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Heading or form label uses a generic placeholder')
+  const strippedLower = lower.replace(TRAILING_LABEL_PUNCT_RE, '').trim()
+  if (sample.role === 'heading' && (GENERIC_ALT.has(strippedLower) || strippedLower === 'heading' || strippedLower === 'title'))
+    return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Heading uses a generic placeholder')
+
+  if (sample.role === 'input') {
+    if (GENERIC_ALT.has(strippedLower) || GENERIC_INPUT_LABELS.has(strippedLower))
+      return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Form field label uses a generic placeholder')
+
+    if (sample.context.urlHint) {
+      const labelSlot = inferInputLabelSlot(name)
+      const fieldSlot = inferFieldNameSlot(sample.context.urlHint)
+      if (labelSlot && fieldSlot && labelSlot !== fieldSlot && !COMPATIBLE_INPUT_SLOTS.has(`${labelSlot}:${fieldSlot}`))
+        return flag('generic-placeholder', 'gpu-a11y/input-slot-mismatch', `Form label (${labelSlot}) contradicts field name (${fieldSlot})`)
+    }
+  }
 
   if (sample.role === 'link' || sample.role === 'button') {
     if (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && GENERIC_LINK_ONLY.has(lower)))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
 
-    // Flag repeated short labels only on links pointing to distinct URLs (avoids FP on per-row/per-dialog Close/Remove buttons).
     const wordCount = name.split(' ').length
+
+    // Flag over-long pasted card/section copy inside <button> (never applied to whole-card <a> links).
+    if (sample.role === 'button' && wordCount >= 14 && (name.includes(':') || SENTENCE_BREAK_RE.test(name)))
+      return flag('ambiguous-in-context', 'gpu-a11y/verbose-button', 'Button accessible name contains full section copy instead of a concise action label')
+
+    // Flag repeated short labels on links pointing to distinct URLs, or on uncontextualized buttons.
     if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
+
+    if (sample.role === 'button' && sample.context.duplicateCount >= 3 && wordCount <= 2 && !sample.context.enclosingText && !sample.context.tableHeaders && !adj)
+      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Repeated short button label lacks surrounding row or card context')
   }
 
   if (sample.role === 'img' && (AI_SLOP_OPENER_RE.test(name) || name.length > 180))

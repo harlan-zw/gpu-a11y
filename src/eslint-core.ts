@@ -108,6 +108,13 @@ interface CollectedText {
   hasDynamic: boolean
 }
 
+const RESPONSIVE_OR_HIDDEN_CLASS_RE = /(?:^|\s)(?:hidden|sr-only|visually-hidden|(?:sm|md|lg|xl|2xl):hidden)(?:\s|$)/
+
+function hasVueConditionalDirective(node: AstNode): boolean {
+  const attrs: AstNode[] = node.startTag?.attributes ?? []
+  return attrs.some(a => a.directive && (a.key?.name?.name === 'if' || a.key?.name?.name === 'else-if' || a.key?.name?.name === 'else' || a.key?.name?.name === 'show'))
+}
+
 function collectJsxText(node: AstNode | undefined, exclude?: AstNode): CollectedText {
   if (!node || node === exclude)
     return { text: '', hasDynamic: false }
@@ -125,6 +132,9 @@ function collectJsxText(node: AstNode | undefined, exclude?: AstNode): Collected
     const opening = node.openingElement
     if (opening && (getJsxAttr(opening, 'aria-hidden').value === 'true' || getJsxAttr(opening, 'hidden').present))
       return { text: '', hasDynamic: false }
+    const cls = opening ? (getJsxAttr(opening, 'className').value ?? getJsxAttr(opening, 'class').value ?? '') : ''
+    if (cls && RESPONSIVE_OR_HIDDEN_CLASS_RE.test(cls))
+      return { text: '', hasDynamic: true }
   }
   if (node.type === 'JSXElement' || node.type === 'JSXFragment') {
     const parts: string[] = []
@@ -184,6 +194,9 @@ function collectVueText(node: AstNode | undefined, exclude?: AstNode): Collected
   if (node.type === 'VElement') {
     if (getVueAttr(node, 'aria-hidden').value === 'true' || getVueAttr(node, 'hidden').present)
       return { text: '', hasDynamic: false }
+    const cls = getVueAttr(node, 'class').value ?? ''
+    if ((cls && RESPONSIVE_OR_HIDDEN_CLASS_RE.test(cls)) || hasVueConditionalDirective(node))
+      return { text: '', hasDynamic: true }
     const parts: string[] = []
     let hasDynamic = false
     for (const child of (node.children ?? []) as AstNode[]) {

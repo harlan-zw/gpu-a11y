@@ -46,10 +46,28 @@ export function auditWithModel(
     }
   }
 
-  return activeModel.predict(sample, {
+  const outcome = activeModel.predict(sample, {
     failThreshold: options?.failThreshold,
     reviewThreshold: options?.reviewThreshold,
   }).outcome
+
+  // Do not treat an extended multi-paragraph description/table (>= 400 chars and >= 2.5x alt length) as caption redundancy.
+  if (
+    sample.role === 'img'
+    && outcome._tag === 'Flag'
+    && outcome.defect === 'redundant-with-context'
+    && sample.context.adjacentVisibleTextNoSelf.length >= Math.max(400, sample.accName.length * 2.5)
+  ) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.85,
+      reason: 'Adjacent text is an extended description rather than a duplicate caption',
+    }
+  }
+
+  return outcome
 }
 
 /** Summarize audited entries into a structured report. */

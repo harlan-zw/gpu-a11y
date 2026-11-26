@@ -93,8 +93,10 @@ Runs solved `lite` specialists (`aria-label`, `aria-description`, `aria-live`) i
 import { createDeepAuditor } from 'gpu-a11y/deep'
 
 const auditor = await createDeepAuditor({
-  accNameModel: './weights_v5_deep/accname-deep',
-  device: 'webgpu',
+  modelPath: process.env.GPU_A11Y_MODEL_PATH ?? './accname_deep_v6_r5',
+  device: 'auto',
+  dtype: 'q8',
+  failThreshold: 0.85,
 })
 const report = await auditor.auditPage(page)
 ```
@@ -124,22 +126,25 @@ if (loaded._tag === 'Ok' && loaded.value.backend === 'webgpu') {
 }
 ```
 
-## Verified v5-lite benchmarks
+## Verified v6 benchmarks
 
-Scored by `pnpm eval` (`eval/run-eval.ts`) on internal holdouts and external third-party Zero-FPR benchmarks across all 4 specialists:
+Scored by `pnpm eval` (`eval/run-eval.ts`), `eval/ood-eval.ts`, and `eval/deep-eval.ts` across internal holdouts, external Zero-FPR suites, and locked OOD benchmarks (`Siteimprove/alfa` MIT + `IBMa/equal-access` Apache-2.0 + `alphagov/accessibility-tool-audit` MIT):
 
-| Metric | Value |
-| --- | --- |
-| Gzipped weight payload (all 4 heads) | 715.8 KB |
-| CPU latency (50 elements) | p50 2.76 ms / p95 2.98 ms |
-| PyTorch int8 numerical parity (48 fixtures, 4 heads) | 5.61e-7 max prob diff |
-| External Zero-FPR: `w3c/aria-practices #ex1` (76 widgets, 498 els, all 4 checks) | 0.20% FPR (1 FP) |
-| External Zero-FPR: `cognium/a11y-benchmark` safe (93 files, 763 els, all 4 checks) | 0.00% FPR (0 FPs) |
-| Combined 4-check text-only recall (247 bugs) | 77.3% recall / 99.5% P / 0.44% FPR |
-| `accname` (text-only 201 rows) | 44.2% R / 97.7% P / 0.94% FPR (0.0% short-button FPR) |
-| `aria-label` (96 rows) | 100.0% F1 / 100.0% P / 0.0% FPR |
-| `aria-description` (88 rows) | 96.8% F1 / 100.0% P / 0.0% FPR |
-| `aria-live` (88 rows) | 100.0% F1 / 100.0% P / 0.0% FPR |
+| Metric | `v6-lite` (CPU, 716 KB gz) | `v6-deep` (`bge-small-en-v1.5` MatMul-q8 ONNX, th=0.85) |
+| --- | --- | --- |
+| Runtime speed | ~2.7 ms / 50 els (CPU) | 3.10 ms / el (CPU ONNX, 173 ms load) |
+| Numerical / padding parity | 5.61e-7 max prob diff | 1.97e-6 fp32 / 4.18e-5 batch padding invariance |
+| `wcag:AA` `accname` (166 rows) | **100.0% P / 76.9% R / 87.0% F1 / 0.00% FPR** | **100.0% P / 82.1% R / 90.1% F1 / 0.00% FPR** |
+| `brand-and-context-traps` (46 rows) | **100.0% P / 81.5% R / 89.8% F1 / 0.00% FPR** | **100.0% P / 88.9% R / 94.1% F1 / 0.00% FPR** |
+| `short-action-buttons` (36 rows) | **0.00% FPR (0 FPs)** | **0.00% FPR (0 FPs)** |
+| `aria-label` (96 rows) | **100.0% P / 100.0% R / 0.00% FPR** | uses `lite` (100% / 0% FPR) |
+| `aria-description` (88 rows) | **100.0% P / 100.0% R / 0.00% FPR** | uses `lite` (100% / 0% FPR) |
+| `aria-live` (88 rows) | **100.0% P / 100.0% R / 0.00% FPR** | uses `lite` (100% / 0% FPR) |
+| Combined 4-check WCAG AA (438 rows, 230 bugs) | **92.2% R / 100.0% P / 0.00% FPR** | **93.9% R / 100.0% P / 0.00% FPR** |
+| External Zero-FPR: `w3c/aria-practices #ex1` | **0.00% FPR (0 / 498)** | **0.22% FPR (1 / 452)** |
+| External Zero-FPR: `cognium/a11y-bench` safe | **0.00% FPR (0 / 763)** | **0.00% FPR (0 / 750)** |
+| Locked OOD (`alfa` + `equal-access` + `alphagov`) | 92.3% P / 92.3% R | catches `alphagov` brand-vs-src (100% `alphagov` R) |
+| Site-disjoint `val_OOD` (4,084 rows) | — | **99.1% P / 92.9% R / 95.9% F1 / 0.14% FPR** |
 
 See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details and dataset licensing.
 

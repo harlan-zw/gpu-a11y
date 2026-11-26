@@ -366,7 +366,12 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
 
         if (node.tag === 'img' || (node.tag === 'svg' && roleAttr === 'img')) {
           role = 'img'
-          accName = normalizeText(node.attrs['aria-label'] ?? node.attrs.alt ?? node.attrs.title ?? '')
+          const rawAlt = node.attrs.alt
+          const rawName = node.attrs['aria-label'] ?? rawAlt ?? node.attrs.title ?? ''
+          accName = normalizeText(rawName)
+          // Preserve whitespace-only alt=" " (WCAG 1.1.1 fail_blank_alt), unlike decorative alt="".
+          if (!accName && rawAlt !== undefined && rawAlt.length > 0 && !node.attrs['aria-label'])
+            accName = ' '
           urlHint = node.attrs.src ?? node.parent?.attrs.href ?? ''
           interactive = hasInteractiveAncestor(node)
           isDownload = Boolean(node.parent && 'download' in node.parent.attrs)
@@ -399,6 +404,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
         else if ((node.tag === 'input' && node.attrs.type !== 'hidden') || node.tag === 'textarea' || node.tag === 'select') {
           role = 'input'
           interactive = true
+          urlHint = [node.attrs.name, node.attrs.id, node.attrs.autocomplete].filter(Boolean).join(' ')
           const labelFor = node.attrs.id ? labelsByFor.get(node.attrs.id) : undefined
           const wrappingLabel = node.parent?.tag === 'label' ? collectVisibleText(node.parent, node) : undefined
           const buttonVal = (node.attrs.type === 'submit' || node.attrs.type === 'button') ? node.attrs.value : undefined
