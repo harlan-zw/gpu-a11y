@@ -1,5 +1,8 @@
-import type { AccNameInput, ElementRole } from './types.ts'
+import type { AccNameInput, AuditOutcome, ElementRole } from './types.ts'
 import { auditWithModel } from './auditor.ts'
+import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
+import { auditAriaLabelWithModel } from './checks/aria-label.ts'
+import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { normalizeText } from './rules.ts'
 
@@ -411,6 +414,288 @@ export const semanticAccNameRule = {
             isDownload,
           },
         })
+      },
+    }
+
+    return defineTemplateBodyVisitor(vueVisitor, jsxVisitor)
+  },
+}
+
+const ARIA_LABEL_ESLINT_ROLES = new Set([
+  'nav',
+  'navigation',
+  'section',
+  'region',
+  'aside',
+  'complementary',
+  'dialog',
+  'alertdialog',
+  'table',
+  'grid',
+  'button',
+  'link',
+  'input',
+  'textbox',
+  'searchbox',
+  'banner',
+  'contentinfo',
+  'main',
+  'search',
+])
+
+const SHARED_RULE_SCHEMA = [
+  {
+    type: 'object',
+    properties: {
+      failThreshold: { type: 'number', minimum: 0, maximum: 1 },
+      reviewThreshold: { type: 'number', minimum: 0, maximum: 1 },
+      includeReview: { type: 'boolean' },
+      mode: { type: 'string', enum: ['hybrid', 'rules', 'model'] },
+    },
+    additionalProperties: false,
+  },
+]
+
+function resolveAriaLabelEslintRole(rawTag: string, roleAttr?: string): string | undefined {
+  const role = roleAttr?.toLowerCase()
+  if (role === 'presentation' || role === 'none')
+    return undefined
+  if (role && ARIA_LABEL_ESLINT_ROLES.has(role))
+    return role
+  const tag = rawTag.toLowerCase()
+  if (INPUT_TAGS.has(tag))
+    return 'input'
+  if (LINK_COMPONENTS.has(tag))
+    return 'link'
+  if (BUTTON_COMPONENTS.has(tag))
+    return 'button'
+  if (ARIA_LABEL_ESLINT_ROLES.has(tag))
+    return tag
+  return undefined
+}
+
+function reportOutcome(
+  context: RuleContextLike,
+  node: AstNode,
+  label: string,
+  outcome: AuditOutcome,
+  includeReview: boolean,
+): void {
+  if (outcome._tag !== 'Flag')
+    return
+  if (outcome.status === 'review' && !includeReview)
+    return
+  context.report({
+    node,
+    messageId: 'semanticDefect',
+    data: {
+      defect: outcome.defect,
+      confidence: String(Math.round(outcome.confidence * 100)),
+      accName: normalizeText(label).slice(0, 80),
+      reason: outcome.reason,
+    },
+  })
+}
+
+export const ariaLabelRule = {
+  meta: {
+    type: 'problem' as const,
+    docs: {
+      description: 'Detect role-echo, generic landmark/dialog names, and placeholder contradictions in aria-label',
+    },
+    schema: SHARED_RULE_SCHEMA,
+    messages: {
+      semanticDefect: 'Semantic aria-label ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+    },
+  },
+
+  create(context: RuleContextLike): Record<string, (node: AstNode) => void> {
+    const opts = (context.options?.[0] ?? {}) as SemanticAccNameRuleOptions
+    const loaded = opts.mode === 'rules' ? undefined : loadDefaultModelSync()
+    const model = loaded && loaded._tag === 'Ok' ? loaded.value : undefined
+
+    const jsxVisitor: Record<string, (node: AstNode) => void> = {
+      JSXOpeningElement(opening: AstNode) {
+        if (getJsxAttr(opening, 'aria-hidden').value === 'true')
+          return
+        const ariaLabel = getJsxAttr(opening, 'aria-label').value
+        if (!ariaLabel || !normalizeText(ariaLabel))
+          return
+        const role = resolveAriaLabelEslintRole(getJsxTagName(opening), getJsxAttr(opening, 'role').value)
+        if (!role)
+          return
+        const placeholder = getJsxAttr(opening, 'placeholder').value
+        const outcome = auditAriaLabelWithModel(
+          { role, ariaLabel, placeholderOrHeading: placeholder },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, opening, ariaLabel, outcome, Boolean(opts.includeReview))
+      },
+    }
+
+    const defineTemplateBodyVisitor = context.sourceCode?.parserServices?.defineTemplateBodyVisitor
+    if (typeof defineTemplateBodyVisitor !== 'function')
+      return jsxVisitor
+
+    const vueVisitor: Record<string, (node: AstNode) => void> = {
+      VElement(node: AstNode) {
+        if (getVueAttr(node, 'aria-hidden').value === 'true')
+          return
+        const ariaLabel = getVueAttr(node, 'aria-label').value
+        if (!ariaLabel || !normalizeText(ariaLabel))
+          return
+        const role = resolveAriaLabelEslintRole(String(node.rawName ?? node.name ?? ''), getVueAttr(node, 'role').value)
+        if (!role)
+          return
+        const placeholder = getVueAttr(node, 'placeholder').value
+        const outcome = auditAriaLabelWithModel(
+          { role, ariaLabel, placeholderOrHeading: placeholder },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, node.startTag ?? node, ariaLabel, outcome, Boolean(opts.includeReview))
+      },
+    }
+
+    return defineTemplateBodyVisitor(vueVisitor, jsxVisitor)
+  },
+}
+
+export const ariaDescriptionRule = {
+  meta: {
+    type: 'problem' as const,
+    docs: {
+      description: 'Detect paraphrased label echoes and vague errors in aria-description',
+    },
+    schema: SHARED_RULE_SCHEMA,
+    messages: {
+      semanticDefect: 'Semantic aria-description ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+    },
+  },
+
+  create(context: RuleContextLike): Record<string, (node: AstNode) => void> {
+    const opts = (context.options?.[0] ?? {}) as SemanticAccNameRuleOptions
+    const loaded = opts.mode === 'rules' ? undefined : loadDefaultModelSync()
+    const model = loaded && loaded._tag === 'Ok' ? loaded.value : undefined
+
+    const jsxVisitor: Record<string, (node: AstNode) => void> = {
+      JSXOpeningElement(opening: AstNode) {
+        const desc = getJsxAttr(opening, 'aria-description').value
+        if (!desc || !normalizeText(desc))
+          return
+        const fieldLabel = getJsxAttr(opening, 'aria-label').value ?? getJsxAttr(opening, 'placeholder').value ?? ''
+        const outcome = auditAriaDescriptionWithModel(
+          { description: desc, fieldLabel },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, opening, desc, outcome, Boolean(opts.includeReview))
+      },
+    }
+
+    const defineTemplateBodyVisitor = context.sourceCode?.parserServices?.defineTemplateBodyVisitor
+    if (typeof defineTemplateBodyVisitor !== 'function')
+      return jsxVisitor
+
+    const vueVisitor: Record<string, (node: AstNode) => void> = {
+      VElement(node: AstNode) {
+        const desc = getVueAttr(node, 'aria-description').value
+        if (!desc || !normalizeText(desc))
+          return
+        const fieldLabel = getVueAttr(node, 'aria-label').value ?? getVueAttr(node, 'placeholder').value ?? ''
+        const outcome = auditAriaDescriptionWithModel(
+          { description: desc, fieldLabel },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, node.startTag ?? node, desc, outcome, Boolean(opts.includeReview))
+      },
+    }
+
+    return defineTemplateBodyVisitor(vueVisitor, jsxVisitor)
+  },
+}
+
+export const ariaLiveRule = {
+  meta: {
+    type: 'problem' as const,
+    docs: {
+      description: 'Detect assertive live-region abuse and context-free status announcements',
+    },
+    schema: SHARED_RULE_SCHEMA,
+    messages: {
+      semanticDefect: 'Semantic aria-live ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+    },
+  },
+
+  create(context: RuleContextLike): Record<string, (node: AstNode) => void> {
+    const opts = (context.options?.[0] ?? {}) as SemanticAccNameRuleOptions
+    const loaded = opts.mode === 'rules' ? undefined : loadDefaultModelSync()
+    const model = loaded && loaded._tag === 'Ok' ? loaded.value : undefined
+
+    const jsxVisitor: Record<string, (node: AstNode) => void> = {
+      JSXOpeningElement(opening: AstNode) {
+        if (getJsxAttr(opening, 'aria-hidden').value === 'true')
+          return
+        const liveAttr = (getJsxAttr(opening, 'aria-live').value ?? '').toLowerCase()
+        const roleAttr = (getJsxAttr(opening, 'role').value ?? '').toLowerCase()
+        if (liveAttr !== 'polite' && liveAttr !== 'assertive' && roleAttr !== 'alert' && roleAttr !== 'status')
+          return
+        const titleProp = getJsxAttr(opening, 'title')
+        const descProp = getJsxAttr(opening, 'description')
+        if ((titleProp.present && titleProp.value === undefined) || (descProp.present && descProp.value === undefined))
+          return
+        const element = opening.parent?.type === 'JSXElement' ? opening.parent : undefined
+        const collected = element ? collectJsxText(element) : { text: '', hasDynamic: false }
+        if (collected.hasDynamic)
+          return
+        const combinedText = normalizeText([titleProp.value ?? '', descProp.value ?? '', collected.text].filter(Boolean).join(' '))
+        if (!combinedText)
+          return
+        const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
+          ? 'assertive'
+          : 'polite'
+        const outcome = auditAriaLiveWithModel(
+          { text: combinedText, politeness, role: roleAttr || undefined },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, opening, combinedText, outcome, Boolean(opts.includeReview))
+      },
+    }
+
+    const defineTemplateBodyVisitor = context.sourceCode?.parserServices?.defineTemplateBodyVisitor
+    if (typeof defineTemplateBodyVisitor !== 'function')
+      return jsxVisitor
+
+    const vueVisitor: Record<string, (node: AstNode) => void> = {
+      VElement(node: AstNode) {
+        if (getVueAttr(node, 'aria-hidden').value === 'true')
+          return
+        const liveAttr = (getVueAttr(node, 'aria-live').value ?? '').toLowerCase()
+        const roleAttr = (getVueAttr(node, 'role').value ?? '').toLowerCase()
+        if (liveAttr !== 'polite' && liveAttr !== 'assertive' && roleAttr !== 'alert' && roleAttr !== 'status')
+          return
+        const titleProp = getVueAttr(node, 'title')
+        const descProp = getVueAttr(node, 'description')
+        if ((titleProp.present && titleProp.value === undefined) || (descProp.present && descProp.value === undefined))
+          return
+        const collected = collectVueText(node)
+        if (collected.hasDynamic)
+          return
+        const combinedText = normalizeText([titleProp.value ?? '', descProp.value ?? '', collected.text].filter(Boolean).join(' '))
+        if (!combinedText)
+          return
+        const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
+          ? 'assertive'
+          : 'polite'
+        const outcome = auditAriaLiveWithModel(
+          { text: combinedText, politeness, role: roleAttr || undefined },
+          model,
+          { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
+        )
+        reportOutcome(context, node.startTag ?? node, combinedText, outcome, Boolean(opts.includeReview))
       },
     }
 

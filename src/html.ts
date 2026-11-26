@@ -1,4 +1,11 @@
-import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import type {
+  AriaDescriptionInput,
+  AriaLabelInput,
+  AriaLiveInput,
+  ElementRole,
+  ExtractedAuditBatch,
+  NormalizedAccNameInput,
+} from './types.ts'
 import { normalizeText } from './rules.ts'
 
 interface HtmlNode {
@@ -190,12 +197,142 @@ function collectChildImgAlts(node: HtmlNode): string[] {
   return alts.filter(Boolean)
 }
 
-/** Extract accessible-name inputs and surrounding DOM context from an HTML string. */
-export function extractFromHtml(html: string): NormalizedAccNameInput[] {
+const ARIA_LABEL_ROLES = new Set([
+  'nav',
+  'navigation',
+  'section',
+  'region',
+  'aside',
+  'complementary',
+  'dialog',
+  'alertdialog',
+  'table',
+  'grid',
+  'button',
+  'link',
+  'input',
+  'textbox',
+  'searchbox',
+  'banner',
+  'contentinfo',
+  'main',
+  'search',
+])
+
+function resolveAriaLabelRole(node: HtmlNode): string | undefined {
+  const explicit = (node.attrs.role ?? '').toLowerCase()
+  if (explicit && ARIA_LABEL_ROLES.has(explicit))
+    return explicit
+  if (node.tag === 'input' && node.attrs.type !== 'hidden')
+    return 'input'
+  if (node.tag === 'textarea' || node.tag === 'select')
+    return 'input'
+  if (node.tag === 'a')
+    return 'link'
+  if (ARIA_LABEL_ROLES.has(node.tag))
+    return node.tag
+  return undefined
+}
+
+function findFirstHeadingText(node: HtmlNode): string {
+  for (const child of node.children) {
+    if (typeof child === 'string')
+      continue
+    if (HEADING_TAG_RE.test(child.tag) || child.attrs.role === 'heading')
+      return collectVisibleText(child)
+    const nested = findFirstHeadingText(child)
+    if (nested)
+      return nested
+  }
+  return ''
+}
+
+function findNearestLang(node: HtmlNode): string | undefined {
+  let cur: HtmlNode | undefined = node
+  while (cur && cur.tag !== '#root') {
+    if (cur.attrs.lang)
+      return cur.attrs.lang.trim()
+    cur = cur.parent
+  }
+  return undefined
+}
+
+function findTableHeaders(node: HtmlNode): string | undefined {
+  let cell: HtmlNode | undefined
+  let row: HtmlNode | undefined
+  let table: HtmlNode | undefined
+  let cur: HtmlNode | undefined = node
+  while (cur && cur.tag !== '#root') {
+    if (!cell && (cur.tag === 'td' || cur.tag === 'th'))
+      cell = cur
+    if (!row && cur.tag === 'tr')
+      row = cur
+    if (cur.tag === 'table') {
+      table = cur
+      break
+    }
+    cur = cur.parent
+  }
+  if (!cell || !row || !table)
+    return undefined
+
+  const rowCells = row.children.filter((c): c is HtmlNode => typeof c !== 'string' && (c.tag === 'td' || c.tag === 'th'))
+  const colIdx = rowCells.indexOf(cell)
+  const headers: string[] = []
+
+  // Row header (`<th>` in same row)
+  for (const c of rowCells) {
+    if (c.tag === 'th' && c !== cell) {
+      const txt = collectVisibleText(c)
+      if (txt)
+        headers.push(txt)
+    }
+  }
+
+  // Column header (`<th>` at same column index in first header row)
+  function findFirstHeaderRow(n: HtmlNode): HtmlNode | undefined {
+    for (const ch of n.children) {
+      if (typeof ch === 'string')
+        continue
+      if (ch.tag === 'tr') {
+        const hasTh = ch.children.some(c => typeof c !== 'string' && c.tag === 'th')
+        if (hasTh)
+          return ch
+      }
+      if (ch.tag === 'thead' || ch.tag === 'tbody') {
+        const found = findFirstHeaderRow(ch)
+        if (found)
+          return found
+      }
+    }
+    return undefined
+  }
+  const headerRow = findFirstHeaderRow(table)
+  if (headerRow && headerRow !== row && colIdx >= 0) {
+    const headerCells = headerRow.children.filter((c): c is HtmlNode => typeof c !== 'string' && (c.tag === 'th' || c.tag === 'td'))
+    const colTh = headerCells[colIdx]
+    if (colTh && colTh.tag === 'th') {
+      const txt = collectVisibleText(colTh)
+      if (txt)
+        headers.push(txt)
+    }
+  }
+
+  return headers.length > 0 ? headers.join(' | ') : undefined
+}
+
+/** Extract all 4 specialist check targets (`accname`, `aria-label`, `aria-description`, `aria-live`) from an HTML string. */
+export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   const root = parseHtml(html)
   const labelsByFor = new Map<string, string>()
+  const textById = new Map<string, string>()
 
-  function indexLabels(node: HtmlNode): void {
+  function indexNodes(node: HtmlNode): void {
+    if (node.attrs.id) {
+      const text = collectVisibleText(node)
+      if (text)
+        textById.set(node.attrs.id, text)
+    }
     if (node.tag === 'label' && node.attrs.for) {
       const text = collectVisibleText(node)
       if (text)
@@ -203,12 +340,15 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
     }
     for (const child of node.children) {
       if (typeof child !== 'string')
-        indexLabels(child)
+        indexNodes(child)
     }
   }
-  indexLabels(root)
+  indexNodes(root)
 
-  const items: NormalizedAccNameInput[] = []
+  const accNames: NormalizedAccNameInput[] = []
+  const ariaLabels: AriaLabelInput[] = []
+  const ariaDescriptions: AriaDescriptionInput[] = []
+  const ariaLives: AriaLiveInput[] = []
 
   function walk(node: HtmlNode): void {
     if (node.tag !== '#root' && !isHiddenNode(node)) {
@@ -216,6 +356,7 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
       const isDecorative = roleAttr === 'presentation' || roleAttr === 'none'
 
       if (!isDecorative) {
+        const selector = buildSelector(node)
         let role: ElementRole | undefined
         let accName = ''
         let visibleLabel: string | undefined
@@ -279,10 +420,10 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
             }
           }
 
-          items.push({
+          accNames.push({
             role,
             accName,
-            selector: buildSelector(node),
+            selector,
             line: node.line,
             context: {
               adjacentVisibleTextNoSelf: adjacent,
@@ -291,8 +432,69 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
               duplicateCount: 1,
               visibleLabel,
               isDownload,
+              tableHeaders: findTableHeaders(node),
+              enclosingText: container ? collectVisibleText(container) : undefined,
+              lang: findNearestLang(node),
             },
           })
+        }
+
+        // Head 1 (`aria-label`): explicit aria-label on landmarks, dialogs, tables, inputs, buttons, links.
+        const rawAriaLabel = normalizeText(node.attrs['aria-label'] ?? '')
+        if (rawAriaLabel) {
+          const labelRole = resolveAriaLabelRole(node)
+          if (labelRole) {
+            const placeholderOrHeading = labelRole === 'input' || labelRole === 'textbox' || labelRole === 'searchbox'
+              ? normalizeText(node.attrs.placeholder ?? '')
+              : findFirstHeadingText(node)
+            ariaLabels.push({
+              role: labelRole,
+              ariaLabel: rawAriaLabel,
+              placeholderOrHeading: placeholderOrHeading || undefined,
+              selector,
+              line: node.line,
+            })
+          }
+        }
+
+        // Head 2 (`aria-description`): aria-describedby / aria-errormessage resolved against id targets.
+        const descIdsRaw = [node.attrs['aria-describedby'] ?? '', node.attrs['aria-errormessage'] ?? ''].join(' ').trim()
+        if (descIdsRaw) {
+          const resolvedDesc = normalizeText(
+            descIdsRaw
+              .split(WS_SPLIT_RE)
+              .map(id => textById.get(id) ?? '')
+              .filter(Boolean)
+              .join(' '),
+          )
+          const fieldLabel = accName || normalizeText(node.attrs['aria-label'] ?? node.attrs.placeholder ?? '')
+          if (resolvedDesc && fieldLabel) {
+            ariaDescriptions.push({
+              description: resolvedDesc,
+              fieldLabel,
+              selector,
+              line: node.line,
+            })
+          }
+        }
+
+        // Head 3 (`aria-live`): explicit aria-live, role="alert", or role="status" with visible text.
+        const liveAttr = (node.attrs['aria-live'] ?? '').toLowerCase()
+        const isLiveRole = roleAttr === 'alert' || roleAttr === 'status'
+        if (liveAttr === 'polite' || liveAttr === 'assertive' || isLiveRole) {
+          const text = collectVisibleText(node)
+          if (text) {
+            const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
+              ? 'assertive'
+              : 'polite'
+            ariaLives.push({
+              text,
+              politeness,
+              role: roleAttr || (politeness === 'assertive' ? 'alert' : 'status'),
+              selector,
+              line: node.line,
+            })
+          }
         }
       }
     }
@@ -307,7 +509,7 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
 
   // Compute duplicateCount across distinct targets for interactive links and buttons.
   const targetSets = new Map<string, Set<string>>()
-  for (const item of items) {
+  for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button') {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       let targets = targetSets.get(key)
@@ -319,12 +521,17 @@ export function extractFromHtml(html: string): NormalizedAccNameInput[] {
     }
   }
 
-  for (const item of items) {
+  for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button') {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }
   }
 
-  return items
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives }
+}
+
+/** Extract accessible-name inputs and surrounding DOM context from an HTML string. */
+export function extractFromHtml(html: string): NormalizedAccNameInput[] {
+  return extractAllFromHtml(html).accNames
 }
