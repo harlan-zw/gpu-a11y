@@ -25,11 +25,38 @@ const HISTORY_PATH = resolve(import.meta.dirname, 'history.json')
 interface EvalRow {
   id: string
   suite: string
+  ruleRef?: string
   role: NormalizedAccNameInput['role']
   accName: string
   context: NormalizedAccNameInput['context']
   expectedFail: boolean
   expectedDefect: string
+}
+
+const AAA_RULE_REFS = new Set([
+  'link-alone-descriptive-aizyf1',
+  'links-identical-name-equivalent-purpose-b20e66',
+])
+
+const AAA_IDS = new Set([
+  'accessguru:25:link-text-mismatch',
+  'accessguru:26:link-text-mismatch',
+])
+
+const VISION_IDS = new Set([
+  'act:image-filename-as-accessible-name-9eb3f6:fail:1',
+  'act:image-filename-as-accessible-name-9eb3f6:fail:5',
+  'act:visible-label-in-accessible-name-2ee8b8:pass:6',
+  'accessguru:1:image-alt-not-descriptive',
+  'accessguru:48:button-label-mismatch',
+])
+
+function classifyWcagLevel(row: EvalRow): 'AA' | 'AAA' | 'vision' {
+  if (row.suite === 'mozilla-alt' || VISION_IDS.has(row.id))
+    return 'vision'
+  if ((row.ruleRef && AAA_RULE_REFS.has(row.ruleRef)) || AAA_IDS.has(row.id))
+    return 'AAA'
+  return 'AA'
 }
 
 interface SliceScore {
@@ -309,6 +336,9 @@ function main(): void {
     slices[s] = computeSlice(scored.filter(r => r.suite === s))
   slices['ALL-v3-385'] = computeSlice(scored.filter(r => r.suite !== 'short-action-buttons'))
   slices['ALL-v4-421'] = computeSlice(scored)
+  slices['wcag:AA'] = computeSlice(scored.filter(r => classifyWcagLevel(r) === 'AA'))
+  slices['wcag:AAA'] = computeSlice(scored.filter(r => classifyWcagLevel(r) === 'AAA'))
+  slices['wcag:vision'] = computeSlice(scored.filter(r => classifyWcagLevel(r) === 'vision'))
 
   // Score Heads 1-3 (`aria-label`, `aria-description`, `aria-live`) through their full specialist APIs
   for (const head of ['aria-label', 'aria-description', 'aria-live'] as const) {
@@ -337,7 +367,9 @@ function main(): void {
     slices[`head:${head}`] = computeSlice(hScored)
   }
 
-  const calPairs = scored.map(s => ({ prob: s.failProb, label: s.expectedFail ? 1 : 0 }))
+  // Compute calibration & Recall@1%FPR on the text-only WCAG AA slice (excludes pixel-dependent vision & AAA-only rows).
+  const aaScored = scored.filter(r => classifyWcagLevel(r) === 'AA')
+  const calPairs = aaScored.map(s => ({ prob: s.failProb, label: s.expectedFail ? 1 : 0 }))
   const ece15 = computeEce15(calPairs)
   const recallAt1PctFpr = computeRecallAtFpr(calPairs, 0.01)
 

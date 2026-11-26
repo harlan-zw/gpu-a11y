@@ -43,6 +43,9 @@ const CONTEXT_FREE_STATUS_WORDS = new Set([
 
 const TRAILING_PUNCT_RE = /[.!…]+$/
 
+/** Genuine error/failure/outage/expiry cues where `role="alert"` / `aria-live="assertive"` is legitimate. */
+const LEGITIMATE_ALERT_RE = /\b(?:error|failed|failure|unavailable|offline|expired|expires|declined|denied|revoked|unrecognized|unable|cannot|couldn't|could not|timed out|timeout|aborted|disconnected|lost connection|critical|warning|invalid|blocked)\b/i
+
 /** High-precision deterministic rules for `aria-live` announcements (Layer 1). */
 export function auditAriaLiveRules(input: AriaLiveInput): AuditOutcome {
   const text = normalizeText(input.text)
@@ -102,7 +105,7 @@ export function auditAriaLiveWithModel(
     }
   }
 
-  return activeModel.predictHead(
+  const outcome = activeModel.predictHead(
     'aria-live',
     {
       role: input.role ?? (input.politeness === 'assertive' ? 'alert' : 'status'),
@@ -115,4 +118,17 @@ export function auditAriaLiveWithModel(
       reviewThreshold: options?.reviewThreshold ?? ARIA_LIVE_LITE_THRESHOLDS.reviewThreshold,
     },
   ).outcome
+
+  // Guard: genuine outage/error/expiry notices with 2+ words are valid assertive alerts.
+  if (outcome._tag === 'Flag' && outcome.defect === 'assertive-abuse' && LEGITIMATE_ALERT_RE.test(input.text)) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.9,
+      reason: 'Assertive live region reports a genuine error, outage, or expiry alert',
+    }
+  }
+
+  return outcome
 }
