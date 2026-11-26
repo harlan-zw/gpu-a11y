@@ -4,10 +4,17 @@ import type {
   AuditOptions,
   AuditOutcome,
   ElementAuditEntry,
+  ExtractedAuditBatch,
   PageAuditReport,
   SemanticModel,
+  V4HeadName,
 } from './types.ts'
+import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
+import { auditAriaLabelWithModel } from './checks/aria-label.ts'
+import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditRules, normalizeAccNameInput } from './rules.ts'
+
+const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
@@ -94,10 +101,95 @@ export function auditBatchWithModel(
   const entries: ElementAuditEntry[] = inputs.map((raw) => {
     const normalized = normalizeAccNameInput(raw)
     return {
+      head: 'accname',
       input: normalized,
       outcome: auditWithModel(normalized, activeModel, options),
     }
   })
+  const backend = mode === 'rules' || !activeModel ? 'rules' : 'cpu'
+  return summarizeReport(entries, backend, nowMs() - t0)
+}
+
+function toDisplayRole(role: string): 'img' | 'link' | 'button' | 'heading' | 'input' {
+  const lower = role.toLowerCase()
+  if (lower === 'img' || lower === 'link' || lower === 'button' || lower === 'heading' || lower === 'input')
+    return lower
+  if (lower === 'textbox' || lower === 'searchbox' || lower === 'combobox')
+    return 'input'
+  return 'heading'
+}
+
+/** Audit a full extracted batch across all enabled specialist checks (`accname`, `aria-label`, `aria-description`, `aria-live`). */
+export function auditExtractedBatch(
+  batch: ExtractedAuditBatch,
+  model?: SemanticModel,
+  options?: AuditOptions,
+): PageAuditReport {
+  const t0 = nowMs()
+  const activeModel = options?.model ?? model
+  const mode = options?.mode ?? 'hybrid'
+  const enabled = new Set<V4HeadName>(options?.checks ?? ALL_CHECKS)
+  const entries: ElementAuditEntry[] = []
+
+  if (enabled.has('accname')) {
+    for (const item of batch.accNames) {
+      const normalized = normalizeAccNameInput(item)
+      entries.push({
+        head: 'accname',
+        input: normalized,
+        outcome: auditWithModel(normalized, activeModel, options),
+      })
+    }
+  }
+
+  if (enabled.has('aria-label')) {
+    for (const item of batch.ariaLabels) {
+      entries.push({
+        head: 'aria-label',
+        input: normalizeAccNameInput({
+          role: toDisplayRole(item.role),
+          accName: item.ariaLabel,
+          selector: item.selector,
+          line: item.line,
+          context: { adjacentVisibleTextNoSelf: item.placeholderOrHeading ?? '' },
+        }),
+        outcome: auditAriaLabelWithModel(item, activeModel, options),
+      })
+    }
+  }
+
+  if (enabled.has('aria-description')) {
+    for (const item of batch.ariaDescriptions) {
+      entries.push({
+        head: 'aria-description',
+        input: normalizeAccNameInput({
+          role: 'input',
+          accName: item.description,
+          selector: item.selector,
+          line: item.line,
+          context: { adjacentVisibleTextNoSelf: item.fieldLabel },
+        }),
+        outcome: auditAriaDescriptionWithModel(item, activeModel, options),
+      })
+    }
+  }
+
+  if (enabled.has('aria-live')) {
+    for (const item of batch.ariaLives) {
+      entries.push({
+        head: 'aria-live',
+        input: normalizeAccNameInput({
+          role: 'heading',
+          accName: item.text,
+          selector: item.selector,
+          line: item.line,
+          context: { politeness: item.politeness },
+        }),
+        outcome: auditAriaLiveWithModel(item, activeModel, options),
+      })
+    }
+  }
+
   const backend = mode === 'rules' || !activeModel ? 'rules' : 'cpu'
   return summarizeReport(entries, backend, nowMs() - t0)
 }

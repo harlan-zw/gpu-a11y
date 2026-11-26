@@ -40,6 +40,14 @@
       "types": "./dist/webgpu.d.mts",
       "import": "./dist/webgpu.mjs"
     },
+    "./chrome": {
+      "types": "./dist/chrome.d.mts",
+      "import": "./dist/chrome.mjs"
+    },
+    "./deep": {
+      "types": "./dist/deep.d.mts",
+      "import": "./dist/deep.mjs"
+    },
     "./eslint": {
       "types": "./dist/eslint.d.mts",
       "import": "./dist/eslint.mjs"
@@ -78,10 +86,14 @@
     "release": "pnpm build && bumpp --output=CHANGELOG.md"
   },
   "peerDependencies": {
+    "@huggingface/transformers": ">=3.0.0",
     "axe-core": ">=4.0.0",
     "eslint": ">=9.0.0"
   },
   "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    },
     "axe-core": {
       "optional": true
     },

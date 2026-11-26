@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import type { ElementAuditEntry, PageAuditReport } from './types.ts'
+import type { ElementAuditEntry, PageAuditReport, V4HeadName } from './types.ts'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { auditHtml } from './index.ts'
@@ -19,9 +19,12 @@ interface ParsedArgs {
   strict: boolean
   rulesOnly: boolean
   failThreshold?: number
+  checks?: V4HeadName[]
 }
 
-const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (~1 ms on CPU, 441 KB int8 model)
+const VALID_CHECKS = new Set<V4HeadName>(['accname', 'aria-label', 'aria-description', 'aria-live'])
+
+const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specialists, 716 KB lite int8, optional WebGPU & Chrome CDP)
 
 Usage:
   gpu-a11y check <file-or-dir...> [options]
@@ -31,7 +34,8 @@ Options:
   --sarif              Output SARIF v2.1.0 report for GitHub code scanning
   --ci                 Exit with code 1 when any fail defect is found
   --strict             Also treat low-confidence review items as failures with --ci
-  --threshold <0..1>   Override ML fail threshold (default: 0.85)
+  --checks <list>      Comma-separated checks: accname,aria-label,aria-description,aria-live
+  --threshold <0..1>   Override ML fail threshold (defaults to per-check calibrated thresholds)
   --rules-only         Run deterministic Layer 1 rules without the ML model
   -h, --help           Show help
   -v, --version        Show version
@@ -46,6 +50,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let strict = false
   let rulesOnly = false
   let failThreshold: number | undefined
+  let checks: V4HeadName[] | undefined
 
   const args = [...argv]
   if (args[0] === 'check')
@@ -74,6 +79,14 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === '--rules-only') {
       rulesOnly = true
     }
+    else if (arg === '--checks' && args[i + 1]) {
+      const parsedChecks = args[++i]
+        .split(',')
+        .map(s => s.trim() as V4HeadName)
+        .filter(c => VALID_CHECKS.has(c))
+      if (parsedChecks.length > 0)
+        checks = parsedChecks
+    }
     else if (arg === '--threshold' && args[i + 1]) {
       failThreshold = Number(args[++i])
     }
@@ -82,7 +95,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold }
+  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks }
 }
 
 function collectHtmlFiles(target: string): string[] {
@@ -186,6 +199,7 @@ export function runCli(argv: string[], io?: CliIo): number {
         report: auditHtml(html, {
           mode: parsed.rulesOnly ? 'rules' : 'hybrid',
           failThreshold: parsed.failThreshold,
+          checks: parsed.checks,
         }),
       })
       continue
@@ -207,6 +221,7 @@ export function runCli(argv: string[], io?: CliIo): number {
         report: auditHtml(html, {
           mode: parsed.rulesOnly ? 'rules' : 'hybrid',
           failThreshold: parsed.failThreshold,
+          checks: parsed.checks,
         }),
       })
     }

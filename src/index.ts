@@ -9,15 +9,30 @@ import type {
   PageAuditReport,
   SemanticModel,
 } from './types.ts'
-import { auditBatchWithModel, auditWithModel } from './auditor.ts'
+import { auditBatchWithModel, auditExtractedBatch, auditWithModel } from './auditor.ts'
 import { createBrowserAuditor } from './browser.ts'
+import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
+import { auditAriaLabelWithModel } from './checks/aria-label.ts'
+import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { extractFromDocument } from './dom.ts'
-import { extractFromHtml } from './html.ts'
+import { extractAllFromHtml } from './html.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 
 export {
+  ACCNAME_LITE_THRESHOLDS,
+  ARIA_DESCRIPTION_LITE_THRESHOLDS,
+  ARIA_LABEL_LITE_THRESHOLDS,
+  ARIA_LIVE_LITE_THRESHOLDS,
+  auditAccNameWithModel,
+  auditAriaDescriptionRules,
+  auditAriaDescriptionWithModel,
+  auditAriaLabelRules,
+  auditAriaLabelWithModel,
+  auditAriaLiveRules,
+  auditAriaLiveWithModel,
   auditBatchAsync,
   auditBatchWithModel,
+  auditExtractedBatch,
   auditRules,
   auditWithModel,
   createBrowserAuditor,
@@ -25,6 +40,7 @@ export {
   createWebGpuAuditor,
   createWebGpuModel,
   decodeModelWeights,
+  extractAllFromHtml,
   extractCharHashes,
   extractFromDocument,
   extractFromHtml,
@@ -64,58 +80,22 @@ export function auditAccName(input: AccNameInput, options?: AuditOptions): Audit
 
 /** Audit an `aria-label` for role-echo, meaningless landmark/dialog names, or placeholder contradiction (Head 1). */
 export function auditAriaLabel(input: AriaLabelInput, options?: AuditOptions): AuditOutcome {
-  const model = resolveModel(options)
-  if (!model)
-    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
-  return model.predictHead(
-    'aria-label',
-    {
-      role: input.role,
-      primaryText: input.ariaLabel,
-      secondaryText: input.placeholderOrHeading ?? '',
-      context: { interactive: input.role === 'button' || input.role === 'link' || input.role === 'input' },
-    },
-    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
-  ).outcome
+  return auditAriaLabelWithModel(input, resolveModel(options), options)
 }
 
 /** Audit an `aria-describedby` or `aria-errormessage` string for label echo or vague error text (Head 2). */
 export function auditAriaDescription(input: AriaDescriptionInput, options?: AuditOptions): AuditOutcome {
-  const model = resolveModel(options)
-  if (!model)
-    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
-  return model.predictHead(
-    'aria-description',
-    {
-      role: 'input',
-      primaryText: input.description,
-      secondaryText: input.fieldLabel,
-      context: { interactive: true },
-    },
-    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
-  ).outcome
+  return auditAriaDescriptionWithModel(input, resolveModel(options), options)
 }
 
 /** Audit an `aria-live` / `role="alert"` / `role="status"` message for assertive abuse or context-free wording (Head 3). */
 export function auditAriaLive(input: AriaLiveInput, options?: AuditOptions): AuditOutcome {
-  const model = resolveModel(options)
-  if (!model)
-    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
-  return model.predictHead(
-    'aria-live',
-    {
-      role: input.role ?? (input.politeness === 'assertive' ? 'alert' : 'status'),
-      primaryText: input.text,
-      secondaryText: input.politeness,
-      context: { politeness: input.politeness, interactive: false },
-    },
-    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
-  ).outcome
+  return auditAriaLiveWithModel(input, resolveModel(options), options)
 }
 
-/** Audit all accessible names in an HTML string. */
+/** Audit all 4 semantic ARIA checks (`accname`, `aria-label`, `aria-description`, `aria-live`) in an HTML string. */
 export function auditHtml(html: string, options?: AuditOptions): PageAuditReport {
-  return auditBatchWithModel(extractFromHtml(html), resolveModel(options), options)
+  return auditExtractedBatch(extractAllFromHtml(html), resolveModel(options), options)
 }
 
 /** Audit all accessible names in a live DOM Document or Element. */
