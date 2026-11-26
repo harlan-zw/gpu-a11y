@@ -1,0 +1,487 @@
+import type {
+  AriaDescriptionInput,
+  AriaLabelInput,
+  AriaLiveInput,
+  AuditOptions,
+  ElementRole,
+  ExtractedAuditBatch,
+  NormalizedAccNameInput,
+  PageAuditReport,
+} from './types.ts'
+import { auditExtractedBatch } from './auditor.ts'
+import { loadDefaultModelSync } from './node-loader.ts'
+import { normalizeText } from './rules.ts'
+
+export interface CdpSessionLike {
+  send: (method: string, params?: Record<string, unknown>) => Promise<any>
+  detach?: () => Promise<void>
+}
+
+export interface PlaywrightPageLike {
+  context: () => {
+    newCDPSession: (page: any) => Promise<CdpSessionLike>
+  }
+  evaluate?: <T>(fn: (...args: any[]) => T, ...args: any[]) => Promise<T>
+}
+
+interface CdpAxValueSource {
+  type?: string
+  attribute?: string
+  value?: { value?: unknown }
+  attributeValue?: { value?: unknown }
+  superseded?: boolean
+}
+
+interface CdpAxProperty {
+  name: string
+  value?: { value?: unknown }
+}
+
+export interface CdpAxNode {
+  nodeId: string
+  ignored?: boolean
+  role?: { value?: string }
+  name?: { value?: string, sources?: CdpAxValueSource[] }
+  description?: { value?: string, sources?: CdpAxValueSource[] }
+  properties?: CdpAxProperty[]
+  parentId?: string
+  childIds?: string[]
+  backendDOMNodeId?: number
+}
+
+interface DomAttrEnrichment {
+  tag?: string
+  href?: string
+  src?: string
+  placeholder?: string
+  isDownload?: boolean
+  lang?: string
+  selector?: string
+}
+
+const AX_ROLE_MAP: Record<string, ElementRole> = {
+  image: 'img',
+  img: 'img',
+  graphicsdocument: 'img',
+  link: 'link',
+  button: 'button',
+  heading: 'heading',
+  textbox: 'input',
+  searchbox: 'input',
+  combobox: 'input',
+  spinbutton: 'input',
+  listbox: 'input',
+}
+
+const AX_ARIA_LABEL_ROLES: Record<string, string> = {
+  navigation: 'nav',
+  region: 'region',
+  complementary: 'aside',
+  dialog: 'dialog',
+  alertdialog: 'alertdialog',
+  table: 'table',
+  grid: 'table',
+  button: 'button',
+  link: 'link',
+  textbox: 'input',
+  searchbox: 'input',
+  combobox: 'input',
+  banner: 'banner',
+  contentinfo: 'contentinfo',
+  main: 'main',
+  search: 'search',
+}
+
+const AX_CONTAINER_ROLES = new Set([
+  'paragraph',
+  'listitem',
+  'article',
+  'region',
+  'figure',
+  'cell',
+  'gridcell',
+  'row',
+  'group',
+  'dialog',
+  'alertdialog',
+  'section',
+  'generic',
+])
+
+function getAxProp(node: CdpAxNode, name: string): string | undefined {
+  const prop = node.properties?.find(p => p.name === name)
+  if (prop?.value?.value === undefined || prop.value.value === null)
+    return undefined
+  return String(prop.value.value)
+}
+
+function getAriaLabelSource(node: CdpAxNode): string | undefined {
+  const sources = node.name?.sources
+  if (!sources)
+    return undefined
+  for (const src of sources) {
+    if (src.attribute === 'aria-label' && !src.superseded) {
+      const val = src.attributeValue?.value ?? src.value?.value
+      if (typeof val === 'string' && normalizeText(val))
+        return normalizeText(val)
+    }
+  }
+  return undefined
+}
+
+function getVisibleTextFromSources(node: CdpAxNode): string | undefined {
+  const sources = node.name?.sources
+  if (!sources)
+    return undefined
+  for (const src of sources) {
+    if (src.type === 'contents') {
+      const val = src.value?.value
+      if (typeof val === 'string' && normalizeText(val))
+        return normalizeText(val)
+    }
+  }
+  return undefined
+}
+
+function collectAxText(nodeId: string, byId: Map<string, CdpAxNode>, excludeId?: string, depth = 0): string {
+  if (depth > 8 || nodeId === excludeId)
+    return ''
+  const node = byId.get(nodeId)
+  if (!node)
+    return ''
+  const role = (node.role?.value ?? '').toLowerCase()
+  if (role === 'statictext' || role === 'inlinetextbox')
+    return normalizeText(String(node.name?.value ?? ''))
+  const parts: string[] = []
+  for (const cid of node.childIds ?? []) {
+    if (cid === excludeId)
+      continue
+    const t = collectAxText(cid, byId, excludeId, depth + 1)
+    if (t)
+      parts.push(t)
+  }
+  return normalizeText(parts.join(' '))
+}
+
+function findAxTableHeaders(node: CdpAxNode, byId: Map<string, CdpAxNode>): string | undefined {
+  let cell: CdpAxNode | undefined
+  let row: CdpAxNode | undefined
+  let table: CdpAxNode | undefined
+  let cur: CdpAxNode | undefined = node
+  while (cur) {
+    const role = (cur.role?.value ?? '').toLowerCase()
+    if (!cell && (role === 'cell' || role === 'gridcell' || role === 'columnheader' || role === 'rowheader'))
+      cell = cur
+    if (!row && role === 'row')
+      row = cur
+    if (role === 'table' || role === 'grid' || role === 'treegrid') {
+      table = cur
+      break
+    }
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined
+  }
+  if (!cell || !row || !table)
+    return undefined
+
+  const headers: string[] = []
+  const rowChildren = (row.childIds ?? []).map(id => byId.get(id)).filter((n): n is CdpAxNode => Boolean(n))
+  const colIdx = rowChildren.indexOf(cell)
+
+  // Row headers in the same row
+  for (const sibling of rowChildren) {
+    const r = (sibling.role?.value ?? '').toLowerCase()
+    if (r === 'rowheader' && sibling.nodeId !== cell.nodeId) {
+      const txt = normalizeText(sibling.name?.value ?? collectAxText(sibling.nodeId, byId))
+      if (txt)
+        headers.push(txt)
+    }
+  }
+
+  // Column header in the table's header row
+  const stack = [...(table.childIds ?? [])]
+  while (stack.length > 0) {
+    const id = stack.shift()!
+    const n = byId.get(id)
+    if (!n)
+      continue
+    const r = (n.role?.value ?? '').toLowerCase()
+    if (r === 'row' && n.nodeId !== row.nodeId) {
+      const cells = (n.childIds ?? []).map(cid => byId.get(cid)).filter((c): c is CdpAxNode => Boolean(c))
+      const colCell = colIdx >= 0 ? cells[colIdx] : undefined
+      if (colCell && (colCell.role?.value ?? '').toLowerCase() === 'columnheader') {
+        const txt = normalizeText(colCell.name?.value ?? collectAxText(colCell.nodeId, byId))
+        if (txt)
+          headers.push(txt)
+        break
+      }
+    }
+    else if (r === 'rowgroup' || r === 'generic') {
+      stack.push(...(n.childIds ?? []))
+    }
+  }
+
+  return headers.length > 0 ? headers.join(' | ') : undefined
+}
+
+function findAxContextContainer(node: CdpAxNode, byId: Map<string, CdpAxNode>): CdpAxNode | undefined {
+  let cur = node.parentId ? byId.get(node.parentId) : undefined
+  while (cur) {
+    const role = (cur.role?.value ?? '').toLowerCase()
+    if (AX_CONTAINER_ROLES.has(role))
+      return cur
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined
+  }
+  return undefined
+}
+
+function hasAxInteractiveAncestor(node: CdpAxNode, byId: Map<string, CdpAxNode>): boolean {
+  let cur = node.parentId ? byId.get(node.parentId) : undefined
+  while (cur) {
+    const role = (cur.role?.value ?? '').toLowerCase()
+    if (role === 'link' || role === 'button')
+      return true
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined
+  }
+  return false
+}
+
+function findFirstAxHeading(node: CdpAxNode, byId: Map<string, CdpAxNode>, depth = 0): string {
+  if (depth > 5)
+    return ''
+  for (const cid of node.childIds ?? []) {
+    const child = byId.get(cid)
+    if (!child)
+      continue
+    if ((child.role?.value ?? '').toLowerCase() === 'heading') {
+      const name = normalizeText(child.name?.value ?? collectAxText(child.nodeId, byId))
+      if (name)
+        return name
+    }
+    const nested = findFirstAxHeading(child, byId, depth + 1)
+    if (nested)
+      return nested
+  }
+  return ''
+}
+
+const WS_SPLIT_RE = /\s+/
+
+async function fetchDomAttrsViaCdp(
+  cdp: CdpSessionLike,
+  backendNodeIds: readonly number[],
+): Promise<Map<number, DomAttrEnrichment>> {
+  const map = new Map<number, DomAttrEnrichment>()
+  // Batch resolve DOM node attributes cleanly via CDP DOM.describeNode (no arbitrary page script required).
+  const results = await Promise.all(
+    backendNodeIds.map(async (backendNodeId) => {
+      try {
+        const res = await cdp.send('DOM.describeNode', { backendNodeId, depth: 0 })
+        const node = res?.node
+        if (!node)
+          return undefined
+        const rawAttrs: string[] = Array.isArray(node.attributes) ? node.attributes : []
+        const attrs: Record<string, string> = {}
+        for (let i = 0; i + 1 < rawAttrs.length; i += 2)
+          attrs[rawAttrs[i].toLowerCase()] = rawAttrs[i + 1]
+        const tag = String(node.localName || node.nodeName || '').toLowerCase()
+        const selector = attrs.id
+          ? `${tag}#${attrs.id}`
+          : attrs.class
+            ? `${tag}.${attrs.class.trim().split(WS_SPLIT_RE)[0]}`
+            : tag
+        return [
+          backendNodeId,
+          {
+            tag,
+            href: attrs.href,
+            src: attrs.src,
+            placeholder: attrs.placeholder,
+            isDownload: 'download' in attrs,
+            lang: attrs.lang,
+            selector,
+          } satisfies DomAttrEnrichment,
+        ] as const
+      }
+      catch {
+        // Ignorable: detached or virtual AX nodes (such as pseudo-elements) have no live DOM node.
+        return undefined
+      }
+    }),
+  )
+  for (const pair of results) {
+    if (pair)
+      map.set(pair[0], pair[1])
+  }
+  return map
+}
+
+/**
+ * Pure parser: convert a raw Chrome CDP `Accessibility.getFullAXTree` node list (plus optional DOM attribute map)
+ * into a structured `ExtractedAuditBatch` across all 4 specialist checks.
+ */
+export function extractFromAxTreeNodes(
+  nodes: readonly CdpAxNode[],
+  domAttrs: ReadonlyMap<number, DomAttrEnrichment> = new Map(),
+): ExtractedAuditBatch {
+  const byId = new Map<string, CdpAxNode>()
+  for (const n of nodes)
+    byId.set(n.nodeId, n)
+
+  const rootDoc = nodes.find(n => (n.role?.value ?? '').toLowerCase() === 'rootwebarea')
+  const pageLang = rootDoc?.backendDOMNodeId ? domAttrs.get(rootDoc.backendDOMNodeId)?.lang : undefined
+
+  const accNames: NormalizedAccNameInput[] = []
+  const ariaLabels: AriaLabelInput[] = []
+  const ariaDescriptions: AriaDescriptionInput[] = []
+  const ariaLives: AriaLiveInput[] = []
+
+  for (const node of nodes) {
+    if (node.ignored)
+      continue
+    const rawRole = (node.role?.value ?? '').toLowerCase()
+    if (!rawRole || rawRole === 'rootwebarea' || rawRole === 'statictext' || rawRole === 'inlinetextbox')
+      continue
+
+    const attrs = node.backendDOMNodeId !== undefined ? domAttrs.get(node.backendDOMNodeId) : undefined
+    const selector = attrs?.selector ?? rawRole
+    const accName = normalizeText(String(node.name?.value ?? ''))
+    const mappedRole = AX_ROLE_MAP[rawRole]
+
+    // 1. Head 0 (`accname`)
+    if (mappedRole && accName) {
+      const container = findAxContextContainer(node, byId)
+      const adjacent = container ? collectAxText(container.nodeId, byId, node.nodeId) : ''
+      const enclosingText = container ? collectAxText(container.nodeId, byId) : undefined
+      const interactive = mappedRole === 'link' || mappedRole === 'button' || mappedRole === 'input' || hasAxInteractiveAncestor(node, byId)
+      const explicitAriaLabel = getAriaLabelSource(node)
+      const visibleLabel = explicitAriaLabel ? getVisibleTextFromSources(node) : undefined
+
+      accNames.push({
+        role: mappedRole,
+        accName,
+        selector,
+        context: {
+          adjacentVisibleTextNoSelf: adjacent,
+          urlHint: attrs?.href ?? attrs?.src ?? '',
+          interactive,
+          duplicateCount: 1,
+          visibleLabel,
+          isDownload: Boolean(attrs?.isDownload),
+          tableHeaders: findAxTableHeaders(node, byId),
+          enclosingText: enclosingText || undefined,
+          lang: attrs?.lang ?? pageLang,
+        },
+      })
+    }
+
+    // 2. Head 1 (`aria-label`)
+    const explicitAriaLabel = getAriaLabelSource(node)
+    const mappedAriaLabelRole = AX_ARIA_LABEL_ROLES[rawRole]
+    if (explicitAriaLabel && mappedAriaLabelRole) {
+      const placeholderOrHeading = mappedAriaLabelRole === 'input'
+        ? normalizeText(attrs?.placeholder ?? '')
+        : findFirstAxHeading(node, byId)
+      ariaLabels.push({
+        role: mappedAriaLabelRole,
+        ariaLabel: explicitAriaLabel,
+        placeholderOrHeading: placeholderOrHeading || undefined,
+        selector,
+      })
+    }
+
+    // 3. Head 2 (`aria-description`)
+    const description = normalizeText(String(node.description?.value ?? ''))
+    if (description && accName && (mappedRole === 'input' || rawRole === 'button' || rawRole === 'link')) {
+      ariaDescriptions.push({
+        description,
+        fieldLabel: accName,
+        selector,
+      })
+    }
+
+    // 4. Head 3 (`aria-live`)
+    const liveProp = (getAxProp(node, 'live') ?? '').toLowerCase()
+    const isLiveRole = rawRole === 'alert' || rawRole === 'status'
+    if (liveProp === 'polite' || liveProp === 'assertive' || isLiveRole) {
+      const text = accName || collectAxText(node.nodeId, byId)
+      if (text) {
+        const politeness: 'polite' | 'assertive' = liveProp === 'assertive' || (liveProp !== 'polite' && rawRole === 'alert')
+          ? 'assertive'
+          : 'polite'
+        ariaLives.push({
+          text,
+          politeness,
+          role: isLiveRole ? rawRole : (politeness === 'assertive' ? 'alert' : 'status'),
+          selector,
+        })
+      }
+    }
+  }
+
+  // Compute page-wide duplicateCount across distinct destinations for interactive links and buttons.
+  const targetSets = new Map<string, Set<string>>()
+  for (const item of accNames) {
+    if (item.role === 'link' || item.role === 'button') {
+      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      let set = targetSets.get(key)
+      if (!set) {
+        set = new Set<string>()
+        targetSets.set(key, set)
+      }
+      set.add(item.context.urlHint || `${item.selector ?? 'el'}#${set.size}`)
+    }
+  }
+  for (const item of accNames) {
+    if (item.role === 'link' || item.role === 'button') {
+      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      item.context.duplicateCount = targetSets.get(key)?.size ?? 1
+    }
+  }
+
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives }
+}
+
+/** Extract all 4 specialist check targets directly from Chrome's live CDP `Accessibility.getFullAXTree`. */
+export async function extractFromChromeCdp(cdp: CdpSessionLike): Promise<ExtractedAuditBatch> {
+  const tree = await cdp.send('Accessibility.getFullAXTree')
+  const nodes: CdpAxNode[] = Array.isArray(tree?.nodes) ? tree.nodes : []
+
+  const relevantBackendIds: number[] = []
+  for (const n of nodes) {
+    if (n.ignored || n.backendDOMNodeId === undefined)
+      continue
+    const role = (n.role?.value ?? '').toLowerCase()
+    if (role === 'rootwebarea' || AX_ROLE_MAP[role] || AX_ARIA_LABEL_ROLES[role] || role === 'alert' || role === 'status')
+      relevantBackendIds.push(n.backendDOMNodeId)
+  }
+
+  const domAttrs = await fetchDomAttrsViaCdp(cdp, relevantBackendIds)
+  return extractFromAxTreeNodes(nodes, domAttrs)
+}
+
+/** Audit a live Playwright/Chromium page across all 4 semantic ARIA checks via CDP `Accessibility.getFullAXTree`. */
+export async function auditPage(
+  page: PlaywrightPageLike,
+  options?: AuditOptions,
+): Promise<PageAuditReport> {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const batch = await extractFromChromeCdp(cdp)
+    const model = options?.mode === 'rules'
+      ? undefined
+      : options?.model ?? (() => {
+        const loaded = loadDefaultModelSync()
+        if (loaded._tag === 'Err')
+          throw new Error(`gpu-a11y: ${loaded.error.code}: ${loaded.error.message}`)
+        return loaded.value
+      })()
+    return auditExtractedBatch(batch, model, options)
+  }
+  finally {
+    if (cdp.detach) {
+      await cdp.detach().catch(() => {
+        // Ignorable: target page may already have closed.
+      })
+    }
+  }
+}

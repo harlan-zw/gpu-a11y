@@ -16,7 +16,7 @@ import type { AccNameInput, NormalizedAccNameInput } from '../src/types.ts'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { auditAccName, auditHtml, extractFromHtml, loadDefaultModelSync } from '../src/index.ts'
+import { auditAccName, auditAriaDescription, auditAriaLabel, auditAriaLive, auditHtml, extractFromHtml, loadDefaultModelSync } from '../src/index.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CACHE_DIR = resolve(import.meta.dirname, '.cache')
@@ -310,7 +310,7 @@ function main(): void {
   slices['ALL-v3-385'] = computeSlice(scored.filter(r => r.suite !== 'short-action-buttons'))
   slices['ALL-v4-421'] = computeSlice(scored)
 
-  // Score Heads 1-3 (`aria-label`, `aria-description`, `aria-live`)
+  // Score Heads 1-3 (`aria-label`, `aria-description`, `aria-live`) through their full specialist APIs
   for (const head of ['aria-label', 'aria-description', 'aria-live'] as const) {
     const hp = join(ROOT, `training/v4/eval/eval_${head.replace('-', '_')}.jsonl`)
     if (!existsSync(hp))
@@ -322,15 +322,18 @@ function main(): void {
       context?: NormalizedAccNameInput['context']
       expectedFail: boolean
     })
-    const hScored = hRows.map(r => ({
-      expectedFail: r.expectedFail,
-      status: model.predictHead(head, {
-        role: r.role,
-        primaryText: r.primaryText,
-        secondaryText: r.secondaryText,
-        context: r.context,
-      }).outcome.status,
-    }))
+    const hScored = hRows.map((r) => {
+      const outcome = head === 'aria-label'
+        ? auditAriaLabel({ role: r.role, ariaLabel: r.primaryText, placeholderOrHeading: r.secondaryText })
+        : head === 'aria-description'
+          ? auditAriaDescription({ description: r.primaryText, fieldLabel: r.secondaryText ?? '' })
+          : auditAriaLive({
+              text: r.primaryText,
+              politeness: (r.context?.politeness === 'assertive' || r.secondaryText === 'assertive') ? 'assertive' : 'polite',
+              role: r.role,
+            })
+      return { expectedFail: r.expectedFail, status: outcome.status }
+    })
     slices[`head:${head}`] = computeSlice(hScored)
   }
 

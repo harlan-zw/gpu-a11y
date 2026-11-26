@@ -1,6 +1,6 @@
-import { semanticAccNameRule } from './eslint-core.ts'
+import { ariaDescriptionRule, ariaLabelRule, ariaLiveRule, semanticAccNameRule } from './eslint-core.ts'
 
-export { semanticAccNameRule } from './eslint-core.ts'
+export { ariaDescriptionRule, ariaLabelRule, ariaLiveRule, semanticAccNameRule } from './eslint-core.ts'
 export type { SemanticAccNameRuleOptions } from './eslint-core.ts'
 
 /**
@@ -13,6 +13,9 @@ export const oxlintPlugin = {
   },
   rules: {
     'semantic-accname': semanticAccNameRule,
+    'aria-label': ariaLabelRule,
+    'aria-description': ariaDescriptionRule,
+    'aria-live': ariaLiveRule,
   },
 }
 

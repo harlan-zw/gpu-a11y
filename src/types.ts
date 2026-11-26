@@ -33,6 +33,12 @@ export interface AccNameContext {
   isDownload?: boolean
   /** Live-region politeness setting (`polite` or `assertive`). */
   politeness?: string
+  /** Resolved table row and column `<th>` headers when inside a table cell. */
+  tableHeaders?: string
+  /** Enclosing sentence, list item, or card text for contextual link/button disambiguation. */
+  enclosingText?: string
+  /** Nearest inherited BCP-47 `lang` attribute. */
+  lang?: string
 }
 
 export interface AccNameInput {
@@ -168,6 +174,13 @@ export interface AsyncSemanticModel {
   dispose: () => void
 }
 
+export interface ExtractedAuditBatch {
+  accNames: NormalizedAccNameInput[]
+  ariaLabels: AriaLabelInput[]
+  ariaDescriptions: AriaDescriptionInput[]
+  ariaLives: AriaLiveInput[]
+}
+
 export interface AuditOptions {
   /** Override ML fail threshold (defaults to per-head calibrated conformal threshold). */
   failThreshold?: number
@@ -177,6 +190,8 @@ export interface AuditOptions {
   mode?: 'hybrid' | 'rules' | 'model'
   /** Explicit pre-loaded CPU model instance. */
   model?: SemanticModel
+  /** Which specialist checks to run in page/HTML audits (default: all 4). */
+  checks?: readonly V4HeadName[]
 }
 
 export interface ElementAuditEntry {

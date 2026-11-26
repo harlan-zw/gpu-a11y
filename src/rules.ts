@@ -51,15 +51,28 @@ const GENERIC_INTERACTIVE = new Set([
   'see more',
   'view more',
   'more info',
-  'details',
   'link',
   'go',
-  'continue',
   'info',
-  'download',
   'this link',
   'website',
   'page',
+  'cliquez ici',
+  'en savoir plus',
+  'plus d\'infos',
+  'mehr erfahren',
+  'hier klicken',
+  'leer más',
+  'haz clic aquí',
+  '詳細はこちら',
+  'こちらをクリック',
+  'もっと見る',
+])
+
+const GENERIC_LINK_ONLY = new Set([
+  'details',
+  'continue',
+  'download',
 ])
 
 export function normalizeText(input: string): string {
@@ -81,6 +94,10 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       duplicateCount: ctx.duplicateCount ?? 1,
       visibleLabel: ctx.visibleLabel,
       isDownload: ctx.isDownload ?? false,
+      politeness: ctx.politeness,
+      tableHeaders: ctx.tableHeaders,
+      enclosingText: ctx.enclosingText,
+      lang: ctx.lang,
     },
   }
 }
@@ -150,7 +167,7 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Heading or form label uses a generic placeholder')
 
   if (sample.role === 'link' || sample.role === 'button') {
-    if (GENERIC_INTERACTIVE.has(lower))
+    if (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && GENERIC_LINK_ONLY.has(lower)))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
 
     // Flag repeated short labels only on links pointing to distinct URLs (avoids FP on per-row/per-dialog Close/Remove buttons).

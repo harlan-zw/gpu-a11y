@@ -10,17 +10,30 @@ import type {
   Result,
   SemanticModel,
 } from './types.ts'
-import { auditBatchAsync, auditBatchWithModel, auditWithModel } from './auditor.ts'
+import { auditBatchAsync, auditBatchWithModel, auditExtractedBatch, auditWithModel } from './auditor.ts'
 import { extractFromDocument } from './dom.ts'
-import { extractFromHtml } from './html.ts'
+import { extractAllFromHtml, extractFromHtml } from './html.ts'
 import { createCpuModel } from './model-cpu.ts'
 import { createWebGpuModel, isWebGpuSupported } from './webgpu.ts'
 
-export { auditBatchAsync, auditBatchWithModel, auditWithModel, summarizeReport } from './auditor.ts'
+export { auditBatchAsync, auditBatchWithModel, auditExtractedBatch, auditWithModel, summarizeReport } from './auditor.ts'
+export {
+  ACCNAME_LITE_THRESHOLDS,
+  ARIA_DESCRIPTION_LITE_THRESHOLDS,
+  ARIA_LABEL_LITE_THRESHOLDS,
+  ARIA_LIVE_LITE_THRESHOLDS,
+  auditAccNameWithModel,
+  auditAriaDescriptionRules,
+  auditAriaDescriptionWithModel,
+  auditAriaLabelRules,
+  auditAriaLabelWithModel,
+  auditAriaLiveRules,
+  auditAriaLiveWithModel,
+} from './checks/index.ts'
 export { extractFromDocument } from './dom.ts'
 export type { DomElementLike, DomRootLike } from './dom.ts'
 export { extractCharHashes, extractRuleFeatures, fnv1a32, tokenizeWords } from './features.ts'
-export { extractFromHtml } from './html.ts'
+export { extractAllFromHtml, extractFromHtml } from './html.ts'
 export { createCpuModel, decodeModelWeights, logitsToPrediction, writeV4FeatureVectors } from './model-cpu.ts'
 export type { DecodedHeadWeights, DecodedWeights } from './model-cpu.ts'
 export { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
@@ -51,7 +64,7 @@ export function createBrowserAuditor(model: SemanticModel, defaults?: Omit<Audit
       return auditWithModel(input, model, { ...defaults, ...options })
     },
     auditHtml(html, options) {
-      return auditBatchWithModel(extractFromHtml(html), model, { ...defaults, ...options })
+      return auditExtractedBatch(extractAllFromHtml(html), model, { ...defaults, ...options })
     },
     auditDocument(root, options) {
       return auditBatchWithModel(extractFromDocument(root), model, { ...defaults, ...options })
