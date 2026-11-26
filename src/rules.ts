@@ -4,6 +4,7 @@ const WS_RE = /\s+/g
 const FILE_EXT_RE = /\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b/i
 const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capture|pxl|mvimg)[_\-\s]?\d{2,}/i
 const DATE_SEQ_RE = /^\d{6,8}[_-]\d{1,4}$/
+const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const RAW_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i
 const SYMBOLS_ONLY_RE = /^[\W_]+$/
 const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/
@@ -136,7 +137,7 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     return pass(0.5, 'Empty accessible name is outside semantic audit scope')
 
   // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6).
-  if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || RAW_URL_RE.test(name)))
+  if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
   // Hyphenated slugs like "web-bot-auth" are valid link/heading text; flag kebab-case IDs on images only.

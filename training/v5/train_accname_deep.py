@@ -125,10 +125,11 @@ def make_row(
     }
 
 
-def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 6500, max_cua: int = 3500) -> list[dict[str, Any]]:
-    """Stream clean real web DOM elements from CC-BY-4.0 datasets (Mind2Web + Reduced-A11y-CUA)."""
+def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 8000, max_cua: int = 6000) -> list[dict[str, Any]]:
+    """Stream clean real web DOM elements WITH REAL SURROUNDING CONTEXT from CC-BY-4.0 datasets."""
     real_rows: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    real_ctx_pool: list[str] = []
 
     def is_clean_name(role: str, text: str) -> bool:
         t = norm_text(text)
@@ -139,9 +140,10 @@ def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 6500, max
             "click here", "read more", "learn more", "more", "here", "go", "link", "details",
             "image", "img", "photo", "picture", "icon", "logo", "banner", "untitled", "none",
             "null", "undefined", "placeholder", "this link", "this product", "this page",
+            "download", "continue", "info", "more info", "see more", "view more",
         }:
             return False
-        if re.search(r"\.(?:png|jpe?g|gif|svg|webp|ico|bmp)$", low):
+        if re.search(r"\.(?:png|jpe?g|gif|svg|webp|ico|bmp|pdf)$", low):
             return False
         if re.match(r"^(?:img|dsc|photo|image)[_\-\s]?\d+", low):
             return False
@@ -149,19 +151,25 @@ def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 6500, max
             return False
         if re.match(r"^https?://", low):
             return False
+        if re.match(r"^(?:image|photo|picture|icon|graphic) of\b", low):
+            return False
         if len(t.split()) == 1 and role == "img" and len(t) <= 3:
             return False
         return True
 
-    print("Streaming real DOM elements from osunlp/Mind2Web (CC-BY-4.0)...")
+    print("Streaming real DOM elements + real contexts from osunlp/Mind2Web (CC-BY-4.0)...", flush=True)
     try:
         ds = load_dataset("osunlp/Mind2Web", split="train", streaming=True)
         for ex in ds:
             if len(real_rows) >= max_mind2web:
                 break
             site = str(ex.get("website") or ex.get("domain") or "mind2web")
-            for act in (ex.get("actions") or [])[:4]:
-                for cand in (act.get("pos_candidates") or []) + (act.get("neg_candidates") or [])[:6]:
+            # Gather sibling candidate texts in the same page step to populate authentic [CTX]!
+            for act in (ex.get("actions") or [])[:8]:
+                cands = (act.get("pos_candidates") or []) + (act.get("neg_candidates") or [])[:25]
+                step_texts: list[str] = []
+                parsed_cands: list[tuple[str, str, str]] = []
+                for cand in cands:
                     tag = str(cand.get("tag") or "").lower()
                     attrs_raw = cand.get("attributes") or "{}"
                     try:
@@ -187,33 +195,55 @@ def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 6500, max
                     name = norm_text(str(raw_name))
                     if not is_clean_name(role, name):
                         continue
+                    href = str(attrs.get("href") or attrs.get("src") or "")
+                    if href.startswith("data:"):
+                        href = ""
+                    step_texts.append(name)
+                    parsed_cands.append((role, name, href[:100]))
+                if len(step_texts) >= 2:
+                    real_ctx_pool.append(" ".join(step_texts[:8])[:200])
+                for i, (role, name, href) in enumerate(parsed_cands):
                     key = (role, name.lower())
                     if key in seen:
                         continue
                     seen.add(key)
-                    href = str(attrs.get("href") or attrs.get("src") or "")
-                    if href.startswith("data:"):
-                        href = ""
+                    # Give 70% of real negatives authentic sibling context (matching real HTML extraction!)
+                    siblings = [t for j, t in enumerate(step_texts) if j != i][:6]
+                    ctx_str = " ".join(siblings)[:180] if (siblings and rng.random() < 0.70) else ""
                     real_rows.append(
-                        make_row(role, name, "ok", url=href[:100], site=f"m2w:{site}"),
+                        make_row(role, name, "ok", adj=ctx_str, enclosing=ctx_str, url=href, site=f"m2w:{site}"),
                     )
                     if len(real_rows) >= max_mind2web:
                         break
     except Exception as exc:
-        print(f"Warning: Mind2Web stream stopped early: {exc}")
+        print(f"Warning: Mind2Web stream stopped early: {exc}", flush=True)
 
-    print(f"Collected {len(real_rows)} real Mind2Web elements. Streaming berkeley-hci/Reduced-A11y-CUA...")
+    print(f"Collected {len(real_rows)} real Mind2Web elements. Streaming berkeley-hci/Reduced-A11y-CUA (web_a11y_trees)...", flush=True)
     cua_added = 0
     try:
-        ds2 = load_dataset("berkeley-hci/Reduced-A11y-CUA", split="train", streaming=True)
-        for ex in ds2:
+        ds2 = load_dataset("berkeley-hci/Reduced-A11y-CUA", "web_a11y_trees", split="train", streaming=True)
+        for ex_idx, ex in enumerate(ds2):
             if cua_added >= max_cua:
                 break
-            tree = str(ex.get("a11y_tree") or ex.get("accessibility_tree") or "")
+            tree = ""
+            for k in ("a11y_tree", "accessibility_tree", "reduced_tree", "tree", "content", "text"):
+                val = ex.get(k)
+                if isinstance(val, str) and len(val) > 50:
+                    tree = val
+                    break
+            if not tree:
+                for val in ex.values():
+                    if isinstance(val, str) and len(val) > 100:
+                        tree = val
+                        break
             if not tree:
                 continue
-            for m in re.finditer(r'\b(link|button|heading|img|image|textbox)\s+"([^"]{2,100})"', tree):
-                raw_r, name = m.group(1), norm_text(m.group(2))
+            lines = [norm_text(ln) for ln in tree.splitlines() if ln.strip()]
+            for idx, ln in enumerate(lines):
+                m = re.search(r'\b(link|button|heading|img|image|textbox)\b[^"\n]{0,20}"([^"]{2,100})"', ln, re.IGNORECASE)
+                if not m:
+                    continue
+                raw_r, name = m.group(1).lower(), norm_text(m.group(2))
                 role = "img" if raw_r == "image" else ("input" if raw_r == "textbox" else raw_r)
                 if not is_clean_name(role, name):
                     continue
@@ -221,20 +251,31 @@ def mine_real_mind2web_and_cua(rng: random.Random, max_mind2web: int = 6500, max
                 if key in seen:
                     continue
                 seen.add(key)
-                real_rows.append(make_row(role, name, "ok", site="cua"))
+                # Extract clean neighbor labels for authentic [CTX]
+                neigh_labels: list[str] = []
+                for nl in lines[max(0, idx - 2) : min(len(lines), idx + 3)]:
+                    if nl == ln:
+                        continue
+                    for qm in re.findall(r'"([^"]{2,60})"', nl):
+                        if qm != name:
+                            neigh_labels.append(norm_text(qm))
+                ctx_str = " ".join(neigh_labels[:5])[:180] if (neigh_labels and rng.random() < 0.70) else ""
+                if ctx_str:
+                    real_ctx_pool.append(ctx_str)
+                real_rows.append(make_row(role, name, "ok", adj=ctx_str, enclosing=ctx_str, site=f"cua:{ex_idx % 200}"))
                 cua_added += 1
                 if cua_added >= max_cua:
                     break
     except Exception as exc:
-        print(f"Warning: Reduced-A11y-CUA stream stopped early: {exc}")
+        print(f"Warning: Reduced-A11y-CUA stream stopped early: {exc}", flush=True)
 
     rng.shuffle(real_rows)
-    print(f"Total clean real-web elements mined: {len(real_rows)}")
-    return real_rows
+    print(f"Total clean real-web elements mined: {len(real_rows)} (ctx pool={len(real_ctx_pool)})", flush=True)
+    return real_rows, real_ctx_pool
 
 
-def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Random) -> list[dict[str, Any]]:
-    """Generate real-DOM minimal-edit counterfactual pairs targeting exact Head 0 weak spots."""
+def build_counterfactual_twins(real_rows: list[dict[str, Any]], real_ctx_pool: list[str], rng: random.Random) -> list[dict[str, Any]]:
+    """Generate compact, balanced counterfactual pairs (low repetition so real web distribution dominates!)."""
     out: list[dict[str, Any]] = []
     pair_idx = 0
 
@@ -242,6 +283,9 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         nonlocal pair_idx
         pair_idx += 1
         return f"cf:{pair_idx}"
+
+    def rand_ctx() -> str:
+        return rng.choice(real_ctx_pool) if (real_ctx_pool and rng.random() < 0.70) else ""
 
     # 1. Ambiguous-in-context links & deictic/format-only links + duplicate table action controls
     vague_deictic_links = [
@@ -276,7 +320,7 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         "keyboard navigation", "design tokens", "font loading", "invoice exports",
         "custom domains", "SSO federation", "audit logs", "customer onboarding",
     ]
-    for _ in range(36):
+    for _ in range(8):
         for vague, tmpl in vague_deictic_links:
             topic = rng.choice(topics)
             ctx_sentence = tmpl.format(topic=topic)
@@ -293,29 +337,31 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         "Staging cluster", "Production webhook", "Q3 Marketing Plan", "EU-West node",
         "Billing policy", "API token #8", "Mobile app bundle",
     ]
-    for _ in range(45):
+    for _ in range(18):
         action = rng.choice(row_actions)
         entity = rng.choice(entities)
         role = rng.choice(["button", "link"])
         dup = rng.randint(4, 16)
         pid = next_pid()
-        out.append(make_row(role, action, "ambiguous-in-context", url=f"/items/{rng.randint(1,99)}", dup=dup, pair_id=pid, site="cf-dup"))
-        out.append(make_row(role, f"{action} {entity}", "ok", url=f"/items/{rng.randint(1,99)}", dup=1, pair_id=pid, site="cf-dup"))
+        ctx_s = rand_ctx()
+        out.append(make_row(role, action, "ambiguous-in-context", adj=ctx_s, enclosing=ctx_s, url=f"/items/{rng.randint(1,99)}", dup=dup, pair_id=pid, site="cf-dup"))
+        out.append(make_row(role, f"{action} {entity}", "ok", adj=ctx_s, enclosing=ctx_s, url=f"/items/{rng.randint(1,99)}", dup=1, pair_id=pid, site="cf-dup"))
 
-    # 3. Short valid action buttons & brand names (HARD NEGATIVES so FPR stays ~0%!)
+    # 3. Short valid action buttons & brand names (HARD NEGATIVES WITH REAL [CTX] so FPR stays ~0%!)
     short_ok_buttons = [
         "Save", "Cancel", "Close", "Submit", "Continue", "Back", "Next", "Previous",
         "Apply", "Reset", "Filter", "Sort", "Search", "Sign in", "Log out", "Create",
         "Add", "Copy", "Paste", "Retry", "Refresh", "Upload", "Export", "Import",
         "Confirm", "Dismiss", "Expand", "Collapse", "Mute", "Unmute", "Play", "Pause",
-        "Pin", "Unpin", "Share", "Print", "Done", "Finish", "Skip", "Continue", "Details",
+        "Pin", "Unpin", "Share", "Print", "Done", "Finish", "Skip", "Details",
         "Open site", "Retry connection", "Delete invoice", "Save draft", "Run checks",
         "Create token", "Invite member", "Switch workspace", "Copy snippet", "View diff",
         "Approve PR", "Merge branch", "Deploy now", "Pause queue", "Resume sync",
     ]
-    for _ in range(18):
+    for _ in range(8):
         for btn in short_ok_buttons:
-            out.append(make_row("button", btn, "ok", dup=1, site="hard-neg-btn"))
+            ctx_s = rand_ctx()
+            out.append(make_row("button", btn, "ok", adj=ctx_s, enclosing=ctx_s, dup=1, site="hard-neg-btn"))
 
     brand_traps = [
         "Banner Health", "ClickUp", "Iconify", "ImageMagick", "PhotoRoom", "LogoJoy",
@@ -324,16 +370,18 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         "sRGB", "iOS", "macOS", "eBay", "iPhone", "iPad", "GraphQL", "TypeScript",
         "web-bot-auth", "nuxt-seo-utils", "aria-practices", "gpu-a11y", "core-web-vitals",
     ]
-    for _ in range(16):
+    for _ in range(6):
         for br in brand_traps:
             role = "link" if "-" in br else rng.choice(["img", "link", "button"])
-            out.append(make_row(role, br, "ok", url="/", interactive=(role != "img"), site="hard-neg-brand"))
+            ctx_s = rand_ctx()
+            out.append(make_row(role, br, "ok", adj=ctx_s, enclosing=ctx_s, url="/", interactive=(role != "img"), site="hard-neg-brand"))
 
     # Download links with valid filenames
     dl_files = ["annual-report-2026.pdf", "invoice-2026-04.pdf", "architecture-spec.pdf", "dataset-schema.csv", "release-v4.zip", "press-kit.tar.gz"]
-    for _ in range(25):
+    for _ in range(8):
         for fn in dl_files:
-            out.append(make_row("link", fn, "ok", url=f"/files/{fn}", is_download=True, site="hard-neg-dl"))
+            ctx_s = rand_ctx()
+            out.append(make_row("link", fn, "ok", adj=ctx_s, enclosing=ctx_s, url=f"/files/{fn}", is_download=True, site="hard-neg-dl"))
 
     # 4. Zero-word-overlap paraphrased redundant image alt vs figcaption twins
     paraphrase_pairs = [
@@ -352,7 +400,7 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         ("Farmers harvesting ripe strawberries in a sunny field", "Growers picking red berries on an outdoor farm", "Soil moisture chart across six irrigated greenhouse zones"),
         ("Commuters boarding a high-speed electric train at dusk", "Passengers entering a bullet locomotive in the evening", "Platform timetable listing departures every 12 minutes"),
     ]
-    for _ in range(30):
+    for _ in range(8):
         for alt_dup, cap, alt_good in paraphrase_pairs:
             pid = next_pid()
             out.append(make_row("img", alt_dup, "redundant-with-context", adj=cap, enclosing=cap, interactive=False, pair_id=pid, site="cf-para"))
@@ -385,14 +433,15 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         ("cog wheel graphic", "Configure webhooks"),
         ("star outline shape", "Bookmark repository"),
     ]
-    for _ in range(28):
+    for _ in range(8):
         for bad_vis, good_act in visual_icon_pairs:
             role = rng.choice(["button", "img", "link"])
             pid = next_pid()
-            out.append(make_row(role, bad_vis, "visual-not-functional", interactive=True, url="/action", pair_id=pid, site="cf-vis"))
-            out.append(make_row(role, good_act, "ok", interactive=True, url="/action", pair_id=pid, site="cf-vis"))
+            ctx_s = rand_ctx()
+            out.append(make_row(role, bad_vis, "visual-not-functional", adj=ctx_s, enclosing=ctx_s, interactive=True, url="/action", pair_id=pid, site="cf-vis"))
+            out.append(make_row(role, good_act, "ok", adj=ctx_s, enclosing=ctx_s, interactive=True, url="/action", pair_id=pid, site="cf-vis"))
             # Non-interactive diagram mentioning visual terms is OK!
-            out.append(make_row("img", f"Diagram of {bad_vis} alignment grid", "ok", interactive=False, site="hard-neg-diagram"))
+            out.append(make_row("img", f"Diagram of {bad_vis} alignment grid", "ok", adj=ctx_s, enclosing=ctx_s, interactive=False, site="hard-neg-diagram"))
 
     # 6. AI-slop verbose stock-photo fluff vs crisp factual alt text
     slop_pairs = [
@@ -421,11 +470,12 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
             "Close-up of dark roasted coffee beans in a ceramic bowl",
         ),
     ]
-    for _ in range(40):
+    for _ in range(10):
         for slop, clean in slop_pairs:
             pid = next_pid()
-            out.append(make_row("img", slop, "ai-slop-verbose", interactive=False, pair_id=pid, site="cf-slop"))
-            out.append(make_row("img", clean, "ok", interactive=False, pair_id=pid, site="cf-slop"))
+            ctx_s = rand_ctx()
+            out.append(make_row("img", slop, "ai-slop-verbose", adj=ctx_s, enclosing=ctx_s, interactive=False, pair_id=pid, site="cf-slop"))
+            out.append(make_row("img", clean, "ok", adj=ctx_s, enclosing=ctx_s, interactive=False, pair_id=pid, site="cf-slop"))
 
     # 7. Generic placeholders, code IDs, hex hashes, role-echo buttons, multilingual generic links
     generic_bad = [
@@ -445,14 +495,16 @@ def build_counterfactual_twins(real_rows: list[dict[str, Any]], rng: random.Rand
         ("link", "Consultar documentação da API", "pt"),
         ("link", "Scopri le funzionalità principali", "it"),
     ]
-    for _ in range(25):
+    for _ in range(6):
         for r, txt in generic_bad:
-            out.append(make_row(r, txt, "generic-placeholder", url="/x", site="cf-gen"))
+            ctx_s = rand_ctx()
+            out.append(make_row(r, txt, "generic-placeholder", adj=ctx_s, enclosing=ctx_s, url="/x", site="cf-gen"))
         for r, txt, lg in multilingual_ok:
-            out.append(make_row(r, txt, "ok", url="/pricing", lang=lg, site="hard-neg-i18n"))
+            ctx_s = rand_ctx()
+            out.append(make_row(r, txt, "ok", adj=ctx_s, enclosing=ctx_s, url="/pricing", lang=lg, site="hard-neg-i18n"))
 
     # 8. Real-web Mind2Web/CUA derived corruption pairs (zero style gap!)
-    for item in rng.sample(real_rows, min(1800, len(real_rows))):
+    for item in rng.sample(real_rows, min(1600, len(real_rows))):
         role = item["role"]
         name = item["accName"]
         if role == "link":
@@ -516,22 +568,23 @@ def fit_temperature(logits: torch.Tensor, labels: torch.Tensor) -> float:
 
     def closure():
         opt.zero_grad()
-        t = torch.clamp(temp, 0.25, 5.0)
+        t = torch.clamp(temp, 0.80, 4.0)
         loss = F.cross_entropy(logits / t, labels)
         loss.backward()
         return loss
 
     opt.step(closure)
-    return float(torch.clamp(temp, 0.25, 5.0).item())
+    return float(torch.clamp(temp, 0.80, 4.0).item())
 
 
 @torch.no_grad()
 def predict_logits(model: nn.Module, tokenizer: Any, texts: list[str], device: torch.device, batch_size: int = 128) -> np.ndarray:
     model.eval()
+    amp_dtype = torch.bfloat16 if (device.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
     all_logits: list[np.ndarray] = []
     for i in range(0, len(texts), batch_size):
         enc = tokenizer(texts[i : i + batch_size], padding=True, truncation=True, max_length=160, return_tensors="pt").to(device)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
             out = model(**enc).logits
         all_logits.append(out.float().cpu().numpy())
     return np.concatenate(all_logits, axis=0)
@@ -556,7 +609,12 @@ def train_candidate(
         id2label=ID2LABEL,
         label2id=LABEL2ID,
     )
-    model = AutoModelForSequenceClassification.from_pretrained(model_name, config=config, ignore_mismatched_sizes=True).to(device)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        model_name,
+        config=config,
+        ignore_mismatched_sizes=True,
+        attn_implementation="eager",
+    ).to(device)
 
     train_ds = AccNameDataset(train_rows)
 
@@ -565,19 +623,23 @@ def train_candidate(
         enc = tokenizer(list(texts), padding=True, truncation=True, max_length=160, return_tensors="pt")
         return enc, torch.tensor(labels, dtype=torch.long), list(pids)
 
-    loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, collate_fn=collate, num_workers=2, pin_memory=True)
+    loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, collate_fn=collate, num_workers=0, pin_memory=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = len(loader) * epochs
     scheduler = get_cosine_schedule_with_warmup(optimizer, int(total_steps * 0.1), total_steps)
 
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda" and not use_bf16))
+
     for ep in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
-        for enc, y, pids in loader:
+        for step, (enc, y, pids) in enumerate(loader, 1):
             enc = {k: v.to(device) for k, v in enc.items()}
             y = y.to(device)
             optimizer.zero_grad()
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 logits = model(**enc).logits
                 ce_loss = F.cross_entropy(logits, y, label_smoothing=0.02)
                 # Pairwise margin loss on any counterfactual twin present in the batch
@@ -595,12 +657,21 @@ def train_candidate(
                             margin_terms.append(F.relu(2.0 - (fail_logit[pos_i] - fail_logit[neg_i])))
                 pair_loss = torch.stack(margin_terms).mean() if margin_terms else torch.tensor(0.0, device=device)
                 loss = ce_loss + 0.5 * pair_loss
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            if scaler.is_enabled():
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
             scheduler.step()
             running_loss += float(loss.item())
-        print(f"  epoch {ep}/{epochs}: loss={running_loss / max(1, len(loader)):.4f}")
+            if step % 150 == 0:
+                print(f"    ep {ep} step {step}/{len(loader)} loss={running_loss / step:.4f}", flush=True)
+        print(f"  epoch {ep}/{epochs}: loss={running_loss / max(1, len(loader)):.4f}", flush=True)
 
     # Temperature scaling + conformal calibration targeting <= 2.5% FPR on val_rows
     val_texts = [serialize_accname_for_deep(r) for r in val_rows]
@@ -716,7 +787,12 @@ def export_onnx_int8(winner: dict[str, Any], out_dir: Path, sample_texts: list[s
         torch.onnx.export(model, inputs, str(fp32_path), dynamo=False, **export_kwargs)
     except TypeError:
         torch.onnx.export(model, inputs, str(fp32_path), **export_kwargs)
-    quantize_dynamic(str(fp32_path), str(q8_path), weight_type=QuantType.QInt8)
+    quantize_dynamic(
+        str(fp32_path),
+        str(q8_path),
+        weight_type=QuantType.QInt8,
+        op_types_to_quantize=["MatMul", "Gemm"],
+    )
     fp32_path.unlink()  # Keep quantized int8 ONNX for compact browser/WebGPU caching
 
     # Verify ONNX int8 parity vs PyTorch on sample_texts
@@ -777,23 +853,32 @@ def main() -> None:
         ext_neg = [json.loads(l) for l in Path(args.ext_neg_path).read_text(encoding="utf-8").splitlines() if l.strip()]
     print(f"Loaded holdout text-only N={len(eval_text)} (forbidden eval names={len(forbidden_names)}), external negatives N={len(ext_neg)}")
 
-    real_rows = mine_real_mind2web_and_cua(rng)
-    cf_rows = build_counterfactual_twins(real_rows, rng)
+    real_rows, real_ctx_pool = mine_real_mind2web_and_cua(rng)
+    cf_rows = build_counterfactual_twins(real_rows, real_ctx_pool, rng)
     combined = real_rows + cf_rows
 
     # Strict 0% eval-leakage guard: drop any row whose normalized accName appears in holdout eval_accname.jsonl
     clean_rows = [r for r in combined if norm_text(r["accName"]).lower() not in forbidden_names]
-    print(f"Dataset after strict 0% eval-leakage filter: {len(clean_rows)} rows (dropped {len(combined) - len(clean_rows)})")
+    pos_cnt = sum(1 for r in clean_rows if r["label"] != "ok")
+    neg_cnt = len(clean_rows) - pos_cnt
+    print(f"Dataset after strict 0% eval-leakage filter: {len(clean_rows)} rows (pos={pos_cnt}, neg={neg_cnt}, dropped={len(combined) - len(clean_rows)})", flush=True)
 
-    rng.shuffle(clean_rows)
-    val_n = min(1500, max(400, int(len(clean_rows) * 0.1)))
-    val_rows = clean_rows[:val_n]
-    train_rows = clean_rows[val_n:]
-    print(f"Split: train={len(train_rows)}, val/cal={len(val_rows)}")
+    # Site-disjoint validation/calibration split anchored in REAL web negatives (prevents synthetic temp sharpening!)
+    real_clean = [r for r in clean_rows if r["site"].startswith(("m2w:", "cua:")) and r["label"] == "ok"]
+    other_clean = [r for r in clean_rows if not (r["site"].startswith(("m2w:", "cua:")) and r["label"] == "ok")]
+    rng.shuffle(real_clean)
+    rng.shuffle(other_clean)
+    val_real_n = min(1200, max(250, int(len(real_clean) * 0.15)))
+    val_other_n = min(400, max(100, int(len(other_clean) * 0.08)))
+    val_rows = real_clean[:val_real_n] + other_clean[:val_other_n]
+    train_rows = real_clean[val_real_n:] + other_clean[val_other_n:]
+    rng.shuffle(train_rows)
+    rng.shuffle(val_rows)
+    print(f"Split: train={len(train_rows)}, val/cal={len(val_rows)} (real_web_negs_in_cal={val_real_n})", flush=True)
 
     candidates = [
         ("BAAI/bge-small-en-v1.5", 3e-5),
-        ("cross-encoder/mmarco-mMiniLMv2-L6-H384-v1", 3e-5),
+        ("intfloat/multilingual-e5-small", 3e-5),
     ]
     results = []
     for name, lr in candidates:

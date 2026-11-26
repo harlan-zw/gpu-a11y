@@ -642,19 +642,26 @@ export const ariaLiveRule = {
         const roleAttr = (getJsxAttr(opening, 'role').value ?? '').toLowerCase()
         if (liveAttr !== 'polite' && liveAttr !== 'assertive' && roleAttr !== 'alert' && roleAttr !== 'status')
           return
+        const titleProp = getJsxAttr(opening, 'title')
+        const descProp = getJsxAttr(opening, 'description')
+        if ((titleProp.present && titleProp.value === undefined) || (descProp.present && descProp.value === undefined))
+          return
         const element = opening.parent?.type === 'JSXElement' ? opening.parent : undefined
         const collected = element ? collectJsxText(element) : { text: '', hasDynamic: false }
-        if (collected.hasDynamic || !collected.text)
+        if (collected.hasDynamic)
+          return
+        const combinedText = normalizeText([titleProp.value ?? '', descProp.value ?? '', collected.text].filter(Boolean).join(' '))
+        if (!combinedText)
           return
         const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
           ? 'assertive'
           : 'polite'
         const outcome = auditAriaLiveWithModel(
-          { text: collected.text, politeness, role: roleAttr || undefined },
+          { text: combinedText, politeness, role: roleAttr || undefined },
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, opening, collected.text, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, opening, combinedText, outcome, Boolean(opts.includeReview))
       },
     }
 
@@ -670,18 +677,25 @@ export const ariaLiveRule = {
         const roleAttr = (getVueAttr(node, 'role').value ?? '').toLowerCase()
         if (liveAttr !== 'polite' && liveAttr !== 'assertive' && roleAttr !== 'alert' && roleAttr !== 'status')
           return
+        const titleProp = getVueAttr(node, 'title')
+        const descProp = getVueAttr(node, 'description')
+        if ((titleProp.present && titleProp.value === undefined) || (descProp.present && descProp.value === undefined))
+          return
         const collected = collectVueText(node)
-        if (collected.hasDynamic || !collected.text)
+        if (collected.hasDynamic)
+          return
+        const combinedText = normalizeText([titleProp.value ?? '', descProp.value ?? '', collected.text].filter(Boolean).join(' '))
+        if (!combinedText)
           return
         const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
           ? 'assertive'
           : 'polite'
         const outcome = auditAriaLiveWithModel(
-          { text: collected.text, politeness, role: roleAttr || undefined },
+          { text: combinedText, politeness, role: roleAttr || undefined },
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, node.startTag ?? node, collected.text, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, node.startTag ?? node, combinedText, outcome, Boolean(opts.includeReview))
       },
     }
 

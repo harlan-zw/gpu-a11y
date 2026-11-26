@@ -20,6 +20,7 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(auditAriaLive({ text: 'Done', politeness: 'polite', role: 'status' }).status).toBe('fail')
     expect(auditAriaLive({ text: 'Updated.', politeness: 'polite', role: 'status' }).status).toBe('fail')
     expect(auditAriaLive({ text: 'Copied to clipboard', politeness: 'assertive', role: 'alert' }).status).toBe('fail')
+    expect(auditAriaLive({ text: 'Annotations unavailable', politeness: 'assertive', role: 'alert' }).status).toBe('pass')
     expect(auditAriaLive({ text: '3 invoices exported to CSV.', politeness: 'polite', role: 'status' }).status).toBe('pass')
 
     // aria-label: typed slot contradictions + role echo + meaningless dialog vs clean
@@ -37,9 +38,10 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(auditAriaDescription({ description: 'Email address', fieldLabel: 'Email address' }).status).toBe('fail')
     expect(auditAriaDescription({ description: 'Used only for billing receipts.', fieldLabel: 'Email address' }).status).toBe('pass')
 
-    // accname: multilingual generic links fail, while wizard/disclosure buttons pass
+    // accname: multilingual generic links and hex hashes fail, while wizard/disclosure buttons pass
     expect(auditAccName({ role: 'link', accName: 'cliquez ici', context: { urlHint: '/offre' } }).status).toBe('fail')
     expect(auditAccName({ role: 'link', accName: '詳細はこちら', context: { urlHint: '/detail' } }).status).toBe('fail')
+    expect(auditAccName({ role: 'img', accName: '94251e110d24a4c2b6e6ce76e7203374' }).status).toBe('fail')
     expect(auditAccName({ role: 'button', accName: 'Continue' }).status).toBe('pass')
     expect(auditAccName({ role: 'button', accName: 'Details' }).status).toBe('pass')
   })
@@ -125,6 +127,7 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
       `<template>
         <nav aria-label="Footer navigation menu" />
         <div role="alert" aria-live="assertive">Copied to clipboard</div>
+        <UAlert role="alert" title="Navigation unavailable" description="Retry to restore navigation."><UButton>Retry</UButton></UAlert>
       </template>`,
       vueConfig,
       { filename: 'Comp.vue' },
@@ -132,6 +135,8 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     const vueRules = new Set(vueMsgs.map(m => m.ruleId))
     expect(vueRules.has('gpu-a11y/aria-label')).toBe(true)
     expect(vueRules.has('gpu-a11y/aria-live')).toBe(true)
+    // UAlert with title/description props and an outage message must NOT be flagged as context-free "Retry"
+    expect(vueMsgs.filter(m => m.ruleId === 'gpu-a11y/aria-live')).toHaveLength(1)
   })
 
   it('extracts structured context and all 4 heads from Chrome CDP Accessibility.getFullAXTree nodes', () => {
