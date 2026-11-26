@@ -6,18 +6,23 @@ const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capt
 const DATE_SEQ_RE = /^\d{6,8}[_-]\d{1,4}$/
 const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const RAW_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i
-const SYMBOLS_ONLY_RE = /^[\W_]+$/
+const SYMBOLS_ONLY_RE = /^[^\p{L}\p{N}]+$/u
+const OBJECT_LEAK_RE = /\[object\s+object\]/i
+const IMG_TEMPLATE_LEAK_RE = /\b(?:undefined|null|nan)\s+(?:logo|avatar|icon|image|photo|picture|banner|thumbnail|graphic)\b/i
+const COMPACT_METRIC_RE = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
+const HAS_DIGIT_RE = /\d/
 const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/
 const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 const CAMEL_ICON_ID_RE = /^(?:[a-z]{2,}[A-Z][a-z][A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?:Icon|Img|Image|Logo|Banner|Btn|Button))$/
-const REDUNDANT_PREFIX_RE = /^(?:image of|picture of|photo(?:graph)? of|graphic of|icon of|illustration of|screenshot of)\b/i
+const REDUNDANT_PREFIX_RE = /^(?:(?:a|an)\s+)?(?:image of|picture of|photo(?:graph)? of|graphic of|icon of|illustration of|screenshot of)\b/i
 const AI_SLOP_OPENER_RE = /^(?:a\s+(?:high[- ]resolution|photorealistic|minimalist|vibrant|detailed|stunning|close[- ]up|wide[- ]angle)\s+(?:photo(?:graph)?|image|illustration|render|depiction)|the\s+image\s+(?:shows|depicts|features|captures)|this\s+(?:image|photograph|picture)\s+(?:shows|depicts|features))/i
 const HTML_ENTITY_RE = /&(?:gt|lt|amp|quot|nbsp|times|divide|minus|plus|ndash|mdash|hellip|#x?[0-9a-f]+);/gi
 const PAREN_HINT_RE = /\([^)]*\)/g
 const SOFT_HYPHEN_CTRL_RE = /[\u00AD\u200B-\u200D\uFEFF]/g
 const NON_ALNUM_RE = /[^a-z0-9\u00C0-\u024F\u3040-\u9FFF\s]+/g
 const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'with', 'by', 'is', 'are', 'be', 'from'])
-const SENTENCE_BREAK_RE = /[.!?]\s+[A-Z]/
+const ABBREV_DOT_RE = /\b(?:mr|mrs|ms|dr|st|jr|sr|vs|oz|fl|no|inc|ltd|co)\./gi
+const SENTENCE_BREAK_GLOBAL_RE = /[.!?]\s+[A-Z]/g
 
 const GENERIC_INPUT_LABELS = new Set([
   'info',
@@ -145,6 +150,14 @@ const GENERIC_ALT = new Set([
   'avatar',
   'profile',
   'photo1',
+  'short description',
+  'enter alt text',
+  'insert alt text',
+  'insert alt text here',
+  'alt text goes here',
+  'image description',
+  'describe this image',
+  'default alt text',
 ])
 
 const GENERIC_INTERACTIVE = new Set([
@@ -202,6 +215,7 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       isDownload: ctx.isDownload ?? false,
       politeness: ctx.politeness,
       tableHeaders: ctx.tableHeaders,
+      fieldsetLegend: ctx.fieldsetLegend,
       enclosingText: ctx.enclosingText,
       lang: ctx.lang,
     },
@@ -261,16 +275,23 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (SNAKE_ID_RE.test(name) || CAMEL_ICON_ID_RE.test(name) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/code-id', 'Accessible name looks like a code identifier')
 
+  if (OBJECT_LEAK_RE.test(name) || (sample.role === 'img' && IMG_TEMPLATE_LEAK_RE.test(name)))
+    return flag('filename-or-code', 'gpu-a11y/template-leak', 'Accessible name leaks an unrendered JS template value')
+
   if (SYMBOLS_ONLY_RE.test(name))
     return flag('generic-placeholder', 'gpu-a11y/symbols', 'Accessible name contains only symbols')
 
   // WCAG 2.5.3 Label in Name: visible label must appear as a contiguous word-bounded substring of accName.
   if (sample.context.visibleLabel) {
-    const visibleClean = normalizeForLabelInName(sample.context.visibleLabel, true)
-    const nameClean = normalizeForLabelInName(name, false)
-    const isSingleAlphaIcon = visibleClean.length === 1 && SINGLE_ALPHA_RE.test(visibleClean)
-    if (visibleClean.length >= 1 && !isSingleAlphaIcon && !isContiguousWordMatch(nameClean, visibleClean))
-      return flag('ambiguous-in-context', 'gpu-a11y/label-in-name', 'Accessible name does not contain the visible label (WCAG 2.5.3)')
+    const visibleRaw = normalizeText(sample.context.visibleLabel)
+    const isExpandedMetricBadge = COMPACT_METRIC_RE.test(visibleRaw) && HAS_DIGIT_RE.test(name)
+    if (!isExpandedMetricBadge) {
+      const visibleClean = normalizeForLabelInName(sample.context.visibleLabel, true)
+      const nameClean = normalizeForLabelInName(name, false)
+      const isSingleAlphaIcon = visibleClean.length === 1 && SINGLE_ALPHA_RE.test(visibleClean)
+      if (visibleClean.length >= 1 && !isSingleAlphaIcon && !isContiguousWordMatch(nameClean, visibleClean))
+        return flag('ambiguous-in-context', 'gpu-a11y/label-in-name', 'Accessible name does not contain the visible label (WCAG 2.5.3)')
+    }
   }
 
   if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4 && (lower === adj || adj.includes(lower)))
@@ -309,9 +330,13 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
 
     const wordCount = name.split(' ').length
 
-    // Flag over-long pasted card/section copy inside <button> (never applied to whole-card <a> links).
-    if (sample.role === 'button' && wordCount >= 14 && (name.includes(':') || SENTENCE_BREAK_RE.test(name)))
-      return flag('ambiguous-in-context', 'gpu-a11y/verbose-button', 'Button accessible name contains full section copy instead of a concise action label')
+    // Flag over-long pasted card/section copy inside <button> (protect abbreviations like "Ms." / "Dr." in product titles).
+    if (sample.role === 'button' && wordCount >= 14) {
+      const deAbbrev = name.replace(ABBREV_DOT_RE, '')
+      const sentenceBreaks = deAbbrev.match(SENTENCE_BREAK_GLOBAL_RE)?.length ?? 0
+      if (name.includes(':') || sentenceBreaks >= 1)
+        return flag('ambiguous-in-context', 'gpu-a11y/verbose-button', 'Button accessible name contains full section copy instead of a concise action label')
+    }
 
     // Flag repeated short labels on links pointing to distinct URLs, or on uncontextualized buttons.
     if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))

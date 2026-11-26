@@ -226,6 +226,42 @@ function findAxTableHeaders(node: CdpAxNode, byId: Map<string, CdpAxNode>): stri
   return headers.length > 0 ? headers.join(' | ') : undefined
 }
 
+function findAxGroupLegend(node: CdpAxNode, byId: Map<string, CdpAxNode>): string | undefined {
+  let cur = node.parentId ? byId.get(node.parentId) : undefined
+  while (cur) {
+    const role = (cur.role?.value ?? '').toLowerCase()
+    if (role === 'group' || role === 'radiogroup') {
+      const name = normalizeText(String(cur.name?.value ?? ''))
+      if (name)
+        return name
+    }
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined
+  }
+  return undefined
+}
+
+function findAxHeadingSectionBody(node: CdpAxNode, byId: Map<string, CdpAxNode>): string {
+  const parent = node.parentId ? byId.get(node.parentId) : undefined
+  if (!parent || !parent.childIds)
+    return ''
+  const idx = parent.childIds.indexOf(node.nodeId)
+  if (idx === -1)
+    return ''
+  const parts: string[] = []
+  for (let i = idx + 1; i < parent.childIds.length && parts.length < 3; i++) {
+    const sib = byId.get(parent.childIds[i])
+    if (!sib || sib.ignored)
+      continue
+    const r = (sib.role?.value ?? '').toLowerCase()
+    if (r === 'heading')
+      break
+    const txt = collectAxText(sib.nodeId, byId)
+    if (txt)
+      parts.push(txt)
+  }
+  return normalizeText(parts.join(' ')).slice(0, 260)
+}
+
 function findAxContextContainer(node: CdpAxNode, byId: Map<string, CdpAxNode>): CdpAxNode | undefined {
   let cur = node.parentId ? byId.get(node.parentId) : undefined
   while (cur) {
@@ -335,6 +371,7 @@ export function extractFromAxTreeNodes(
 
   const rootDoc = nodes.find(n => (n.role?.value ?? '').toLowerCase() === 'rootwebarea')
   const pageLang = rootDoc?.backendDOMNodeId ? domAttrs.get(rootDoc.backendDOMNodeId)?.lang : undefined
+  const pageTitle = rootDoc?.name?.value ? normalizeText(String(rootDoc.name.value)) : undefined
 
   const accNames: NormalizedAccNameInput[] = []
   const ariaLabels: AriaLabelInput[] = []
@@ -356,8 +393,13 @@ export function extractFromAxTreeNodes(
     // 1. Head 0 (`accname`)
     if (mappedRole && accName) {
       const container = findAxContextContainer(node, byId)
-      const adjacent = container ? collectAxText(container.nodeId, byId, node.nodeId) : ''
-      const enclosingText = container ? collectAxText(container.nodeId, byId) : undefined
+      const headingBody = mappedRole === 'heading' ? findAxHeadingSectionBody(node, byId) : ''
+      const adjacent = headingBody || (container ? collectAxText(container.nodeId, byId, node.nodeId) : '')
+      const fieldsetLegend = mappedRole === 'input' ? findAxGroupLegend(node, byId) : undefined
+      const rawEnclosing = container ? collectAxText(container.nodeId, byId) : undefined
+      const enclosingText = fieldsetLegend
+        ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
+        : rawEnclosing
       const interactive = mappedRole === 'link' || mappedRole === 'button' || mappedRole === 'input' || hasAxInteractiveAncestor(node, byId)
       const explicitAriaLabel = getAriaLabelSource(node)
       const visibleLabel = explicitAriaLabel ? getVisibleTextFromSources(node) : undefined
@@ -378,6 +420,7 @@ export function extractFromAxTreeNodes(
           visibleLabel,
           isDownload: Boolean(attrs?.isDownload),
           tableHeaders: findAxTableHeaders(node, byId),
+          fieldsetLegend,
           enclosingText: enclosingText || undefined,
           lang: attrs?.lang ?? pageLang,
         },
@@ -448,7 +491,7 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  return { accNames, ariaLabels, ariaDescriptions, ariaLives }
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle }
 }
 
 /** Extract all 4 specialist check targets directly from Chrome's live CDP `Accessibility.getFullAXTree`. */

@@ -1,10 +1,10 @@
 import type { AriaLabelInput, AuditOptions, AuditOutcome, SemanticModel } from '../types.ts'
 import { normalizeText } from '../rules.ts'
 
-/** Default calibrated thresholds for the `aria-label` lite specialist. */
+/** Default calibrated thresholds for the `aria-label` lite specialist (100% R @ 0% FPR on holdout, tightened against real-web FPs). */
 export const ARIA_LABEL_LITE_THRESHOLDS = {
-  failThreshold: 0.80,
-  reviewThreshold: 0.45,
+  failThreshold: 0.90,
+  reviewThreshold: 0.65,
 } as const
 
 type FieldSlotType

@@ -33,6 +33,7 @@ export {
   auditBatchAsync,
   auditBatchWithModel,
   auditExtractedBatch,
+  auditPageTitle,
   auditRules,
   auditWithModel,
   createBrowserAuditor,

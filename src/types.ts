@@ -35,6 +35,8 @@ export interface AccNameContext {
   politeness?: string
   /** Resolved table row and column `<th>` headers when inside a table cell. */
   tableHeaders?: string
+  /** Enclosing `<fieldset><legend>` or ARIA group label for form inputs. */
+  fieldsetLegend?: string
   /** Enclosing sentence, list item, or card text for contextual link/button disambiguation. */
   enclosingText?: string
   /** Nearest inherited BCP-47 `lang` attribute. */
@@ -179,6 +181,8 @@ export interface ExtractedAuditBatch {
   ariaLabels: AriaLabelInput[]
   ariaDescriptions: AriaDescriptionInput[]
   ariaLives: AriaLiveInput[]
+  /** Extracted `<title>` or Chrome `RootWebArea` document title when auditing a full document. */
+  pageTitle?: string
 }
 
 export interface AuditOptions {

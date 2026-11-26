@@ -42,6 +42,8 @@ const CONTEXT_FREE_STATUS_WORDS = new Set([
 ])
 
 const TRAILING_PUNCT_RE = /[.!…]+$/
+const BARE_NUMBER_RE = /^\d+(?:[.,]\d+)?%?$/
+const WS_SPLIT_RE = /\s+/
 
 /** Genuine error/failure/outage/expiry cues where `role="alert"` / `aria-live="assertive"` is legitimate. */
 const LEGITIMATE_ALERT_RE = /\b(?:error|failed|failure|unavailable|offline|expired|expires|declined|denied|revoked|unrecognized|unable|cannot|couldn't|could not|timed out|timeout|aborted|disconnected|lost connection|critical|warning|invalid|blocked)\b/i
@@ -60,13 +62,13 @@ export function auditAriaLiveRules(input: AriaLiveInput): AuditOutcome {
   }
 
   const stripped = text.replace(TRAILING_PUNCT_RE, '').trim().toLowerCase()
-  if (CONTEXT_FREE_STATUS_WORDS.has(stripped)) {
+  if (CONTEXT_FREE_STATUS_WORDS.has(stripped) || BARE_NUMBER_RE.test(stripped)) {
     return {
       _tag: 'Flag',
       status: 'fail',
       defect: 'context-free-status',
       confidence: 0.95,
-      reason: 'Live-region announcement is a single word with no subject or context',
+      reason: 'Live-region announcement is a bare word or number with no subject or context',
       ruleId: 'gpu-a11y/aria-live-context-free',
       source: 'rule',
     }
@@ -119,14 +121,42 @@ export function auditAriaLiveWithModel(
     },
   ).outcome
 
-  // Guard: genuine outage/error/expiry notices with 2+ words are valid assertive alerts.
-  if (outcome._tag === 'Flag' && outcome.defect === 'assertive-abuse' && LEGITIMATE_ALERT_RE.test(input.text)) {
+  // Guard: polite live regions cannot commit assertive-abuse, and genuine error/outage notices are valid assertive alerts.
+  if (outcome._tag === 'Flag' && outcome.defect === 'assertive-abuse') {
+    if (input.politeness !== 'assertive') {
+      return {
+        _tag: 'Pass',
+        status: 'pass',
+        defect: 'ok',
+        confidence: 0.9,
+        reason: 'Polite live region does not interrupt screen-reader output',
+      }
+    }
+    if (LEGITIMATE_ALERT_RE.test(input.text)) {
+      return {
+        _tag: 'Pass',
+        status: 'pass',
+        defect: 'ok',
+        confidence: 0.9,
+        reason: 'Assertive live region reports a genuine error, outage, or expiry alert',
+      }
+    }
+  }
+
+  // Guard: multi-word polite announcements with a subject (e.g. "Link copied", "Image 1 out of 1.") are valid polite status updates.
+  if (
+    outcome._tag === 'Flag'
+    && outcome.defect === 'context-free-status'
+    && input.politeness === 'polite'
+    && outcome.confidence < 0.85
+    && normalizeText(input.text).split(WS_SPLIT_RE).length >= 2
+  ) {
     return {
       _tag: 'Pass',
       status: 'pass',
       defect: 'ok',
       confidence: 0.9,
-      reason: 'Assertive live region reports a genuine error, outage, or expiry alert',
+      reason: 'Polite multi-word live region includes subject context',
     }
   }
 
