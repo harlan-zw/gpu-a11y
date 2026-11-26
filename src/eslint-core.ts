@@ -1,0 +1,419 @@
+import type { AccNameInput, ElementRole } from './types.ts'
+import { auditWithModel } from './auditor.ts'
+import { loadDefaultModelSync } from './node-loader.ts'
+import { normalizeText } from './rules.ts'
+
+export interface SemanticAccNameRuleOptions {
+  /** Override ML fail threshold (default 0.85). */
+  failThreshold?: number
+  /** Override ML review threshold (default 0.60). */
+  reviewThreshold?: number
+  /** Report low-confidence `review` items in addition to `fail` defects (default false). */
+  includeReview?: boolean
+  /** Audit mode: hybrid (default), rules, or model. */
+  mode?: 'hybrid' | 'rules' | 'model'
+}
+
+export interface AstNode {
+  type: string
+  parent?: AstNode
+  [key: string]: any
+}
+
+export interface RuleContextLike {
+  options?: unknown[]
+  sourceCode?: {
+    parserServices?: {
+      defineTemplateBodyVisitor?: (
+        templateVisitor: Record<string, (node: AstNode) => void>,
+        scriptVisitor?: Record<string, (node: AstNode) => void>,
+      ) => Record<string, (node: AstNode) => void>
+    }
+  }
+  report: (descriptor: {
+    node: AstNode
+    messageId: string
+    data?: Record<string, string>
+  }) => void
+}
+
+const IMG_COMPONENTS = new Set(['img', 'nuxtimg', 'nuxtpicture', 'image'])
+const LINK_COMPONENTS = new Set(['a', 'nuxtlink', 'routerlink', 'link', 'ulink'])
+const BUTTON_COMPONENTS = new Set(['button', 'ubutton'])
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+const INPUT_TAGS = new Set(['input', 'textarea', 'select'])
+
+function resolveRole(rawTag: string, roleAttr?: string): ElementRole | undefined {
+  const role = roleAttr?.toLowerCase()
+  if (role === 'presentation' || role === 'none')
+    return undefined
+  const tag = rawTag.toLowerCase()
+  if (IMG_COMPONENTS.has(tag) || (tag === 'svg' && role === 'img'))
+    return 'img'
+  if (BUTTON_COMPONENTS.has(tag) || role === 'button')
+    return 'button'
+  if (LINK_COMPONENTS.has(tag) || role === 'link')
+    return 'link'
+  if (HEADING_TAGS.has(tag) || role === 'heading')
+    return 'heading'
+  if (INPUT_TAGS.has(tag))
+    return 'input'
+  return undefined
+}
+
+function getJsxTagName(opening: AstNode): string {
+  const name = opening.name
+  if (!name)
+    return ''
+  if (name.type === 'JSXIdentifier')
+    return String(name.name)
+  if (name.type === 'JSXMemberExpression')
+    return `${name.object?.name ?? ''}.${name.property?.name ?? ''}`
+  return ''
+}
+
+function getStaticJsxExpression(expr: AstNode | undefined): string | undefined {
+  if (!expr)
+    return undefined
+  if (expr.type === 'Literal' && typeof expr.value === 'string')
+    return expr.value
+  if (expr.type === 'TemplateLiteral' && Array.isArray(expr.expressions) && expr.expressions.length === 0)
+    return expr.quasis?.[0]?.value?.cooked ?? ''
+  return undefined
+}
+
+function getJsxAttr(opening: AstNode, attrName: string): { present: boolean, value?: string } {
+  const attrs: AstNode[] = opening.attributes ?? []
+  for (const attr of attrs) {
+    if (attr.type !== 'JSXAttribute' || attr.name?.type !== 'JSXIdentifier')
+      continue
+    if (attr.name.name.toLowerCase() !== attrName.toLowerCase())
+      continue
+    if (!attr.value)
+      return { present: true, value: '' }
+    if (attr.value.type === 'Literal' && typeof attr.value.value === 'string')
+      return { present: true, value: attr.value.value }
+    if (attr.value.type === 'JSXExpressionContainer')
+      return { present: true, value: getStaticJsxExpression(attr.value.expression) }
+    return { present: true, value: undefined }
+  }
+  return { present: false }
+}
+
+interface CollectedText {
+  text: string
+  hasDynamic: boolean
+}
+
+function collectJsxText(node: AstNode | undefined, exclude?: AstNode): CollectedText {
+  if (!node || node === exclude)
+    return { text: '', hasDynamic: false }
+  if (node.type === 'JSXText')
+    return { text: normalizeText(String(node.value ?? '')), hasDynamic: false }
+  if (node.type === 'JSXExpressionContainer') {
+    const staticVal = getStaticJsxExpression(node.expression)
+    if (staticVal !== undefined)
+      return { text: normalizeText(staticVal), hasDynamic: false }
+    if (node.expression?.type === 'JSXEmptyExpression')
+      return { text: '', hasDynamic: false }
+    return { text: '', hasDynamic: true }
+  }
+  if (node.type === 'JSXElement') {
+    const opening = node.openingElement
+    if (opening && (getJsxAttr(opening, 'aria-hidden').value === 'true' || getJsxAttr(opening, 'hidden').present))
+      return { text: '', hasDynamic: false }
+  }
+  if (node.type === 'JSXElement' || node.type === 'JSXFragment') {
+    const parts: string[] = []
+    let hasDynamic = false
+    for (const child of (node.children ?? []) as AstNode[]) {
+      if (child === exclude)
+        continue
+      const res = collectJsxText(child, exclude)
+      if (res.hasDynamic)
+        hasDynamic = true
+      if (res.text)
+        parts.push(res.text)
+    }
+    return { text: normalizeText(parts.join(' ')), hasDynamic }
+  }
+  return { text: '', hasDynamic: false }
+}
+
+function hasInteractiveJsxAncestor(jsxElement: AstNode): boolean {
+  let cur = jsxElement.parent
+  while (cur) {
+    if (cur.type === 'JSXElement') {
+      const tag = getJsxTagName(cur.openingElement).toLowerCase()
+      const role = getJsxAttr(cur.openingElement, 'role').value?.toLowerCase()
+      if (LINK_COMPONENTS.has(tag) || BUTTON_COMPONENTS.has(tag) || role === 'link' || role === 'button')
+        return true
+    }
+    cur = cur.parent
+  }
+  return false
+}
+
+function getVueAttr(node: AstNode, attrName: string): { present: boolean, value?: string } {
+  const attrs: AstNode[] = node.startTag?.attributes ?? []
+  for (const attr of attrs) {
+    if (!attr.directive && attr.key?.name?.toLowerCase() === attrName.toLowerCase()) {
+      return { present: true, value: attr.value?.value ?? '' }
+    }
+    if (attr.directive && attr.key?.name?.name === 'bind' && attr.key?.argument?.name?.toLowerCase() === attrName.toLowerCase()) {
+      return { present: true, value: getStaticJsxExpression(attr.value?.expression) }
+    }
+  }
+  return { present: false }
+}
+
+function collectVueText(node: AstNode | undefined, exclude?: AstNode): CollectedText {
+  if (!node || node === exclude)
+    return { text: '', hasDynamic: false }
+  if (node.type === 'VText')
+    return { text: normalizeText(String(node.value ?? '')), hasDynamic: false }
+  if (node.type === 'VExpressionContainer') {
+    const staticVal = getStaticJsxExpression(node.expression)
+    if (staticVal !== undefined)
+      return { text: normalizeText(staticVal), hasDynamic: false }
+    return { text: '', hasDynamic: true }
+  }
+  if (node.type === 'VElement') {
+    if (getVueAttr(node, 'aria-hidden').value === 'true' || getVueAttr(node, 'hidden').present)
+      return { text: '', hasDynamic: false }
+    const parts: string[] = []
+    let hasDynamic = false
+    for (const child of (node.children ?? []) as AstNode[]) {
+      if (child === exclude)
+        continue
+      const res = collectVueText(child, exclude)
+      if (res.hasDynamic)
+        hasDynamic = true
+      if (res.text)
+        parts.push(res.text)
+    }
+    return { text: normalizeText(parts.join(' ')), hasDynamic }
+  }
+  return { text: '', hasDynamic: false }
+}
+
+function hasInteractiveVueAncestor(vElement: AstNode): boolean {
+  let cur = vElement.parent
+  while (cur) {
+    if (cur.type === 'VElement') {
+      const tag = String(cur.rawName ?? cur.name ?? '').toLowerCase()
+      const role = getVueAttr(cur, 'role').value?.toLowerCase()
+      if (LINK_COMPONENTS.has(tag) || BUTTON_COMPONENTS.has(tag) || role === 'link' || role === 'button')
+        return true
+    }
+    cur = cur.parent
+  }
+  return false
+}
+
+export const semanticAccNameRule = {
+  meta: {
+    type: 'problem' as const,
+    docs: {
+      description: 'Detect low-quality, redundant, or visual-not-functional accessible names with rules + 441 KB int8 model',
+    },
+    schema: [
+      {
+        type: 'object',
+        properties: {
+          failThreshold: { type: 'number', minimum: 0, maximum: 1 },
+          reviewThreshold: { type: 'number', minimum: 0, maximum: 1 },
+          includeReview: { type: 'boolean' },
+          mode: { type: 'string', enum: ['hybrid', 'rules', 'model'] },
+        },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      semanticDefect: 'Semantic a11y ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+    },
+  },
+
+  create(context: RuleContextLike): Record<string, (node: AstNode) => void> {
+    const opts = (context.options?.[0] ?? {}) as SemanticAccNameRuleOptions
+    const loaded = opts.mode === 'rules' ? undefined : loadDefaultModelSync()
+    const model = loaded && loaded._tag === 'Ok' ? loaded.value : undefined
+
+    function reportIfDefect(node: AstNode, input: AccNameInput): void {
+      if (!normalizeText(input.accName))
+        return
+      const outcome = auditWithModel(input, model, {
+        mode: opts.mode ?? 'hybrid',
+        failThreshold: opts.failThreshold,
+        reviewThreshold: opts.reviewThreshold,
+      })
+      if (outcome._tag !== 'Flag')
+        return
+      if (outcome.status === 'review' && !opts.includeReview)
+        return
+
+      context.report({
+        node,
+        messageId: 'semanticDefect',
+        data: {
+          defect: outcome.defect,
+          confidence: String(Math.round(outcome.confidence * 100)),
+          accName: normalizeText(input.accName).slice(0, 80),
+          reason: outcome.reason,
+        },
+      })
+    }
+
+    const jsxVisitor: Record<string, (node: AstNode) => void> = {
+      JSXOpeningElement(opening: AstNode) {
+        if (getJsxAttr(opening, 'aria-hidden').value === 'true')
+          return
+
+        const rawTag = getJsxTagName(opening)
+        const role = resolveRole(rawTag, getJsxAttr(opening, 'role').value)
+        if (!role)
+          return
+
+        const element = opening.parent?.type === 'JSXElement' ? opening.parent : undefined
+        const ariaLabel = getJsxAttr(opening, 'aria-label').value
+        const alt = getJsxAttr(opening, 'alt').value
+        const title = getJsxAttr(opening, 'title').value
+        const collected = element ? collectJsxText(element) : { text: '', hasDynamic: false }
+        const visibleText = collected.hasDynamic ? '' : collected.text
+
+        let accName = ''
+        let visibleLabel: string | undefined
+        if (role === 'img') {
+          accName = ariaLabel ?? alt ?? title ?? ''
+        }
+        else if (role === 'link' || role === 'button') {
+          if (ariaLabel) {
+            accName = ariaLabel
+            if (visibleText)
+              visibleLabel = visibleText
+          }
+          else if (collected.hasDynamic) {
+            return
+          }
+          else if (visibleText) {
+            accName = visibleText
+          }
+          else {
+            accName = title ?? ''
+          }
+        }
+        else if (role === 'heading') {
+          if (!ariaLabel && collected.hasDynamic)
+            return
+          accName = ariaLabel ?? visibleText
+        }
+        else if (role === 'input') {
+          if (getJsxAttr(opening, 'type').value === 'hidden')
+            return
+          accName = ariaLabel ?? getJsxAttr(opening, 'placeholder').value ?? title ?? ''
+        }
+
+        if (!accName)
+          return
+
+        const parentEl = element?.parent?.type === 'JSXElement' ? element.parent : undefined
+        const adjacent = parentEl ? collectJsxText(parentEl, element).text : ''
+        const interactive = role === 'link' || role === 'button' || (element ? hasInteractiveJsxAncestor(element) : false)
+        const urlHint = getJsxAttr(opening, 'src').value ?? getJsxAttr(opening, 'href').value ?? getJsxAttr(opening, 'to').value ?? ''
+        const isDownload = getJsxAttr(opening, 'download').present
+
+        reportIfDefect(opening, {
+          role,
+          accName,
+          context: {
+            adjacentVisibleTextNoSelf: adjacent,
+            urlHint,
+            interactive,
+            duplicateCount: 1,
+            visibleLabel,
+            isDownload,
+          },
+        })
+      },
+    }
+
+    const defineTemplateBodyVisitor = context.sourceCode?.parserServices?.defineTemplateBodyVisitor
+    // Guard for Oxlint: Oxlint passes an empty parserServices object on non-Vue and Vue files.
+    if (typeof defineTemplateBodyVisitor !== 'function')
+      return jsxVisitor
+
+    const vueVisitor: Record<string, (node: AstNode) => void> = {
+      VElement(node: AstNode) {
+        if (getVueAttr(node, 'aria-hidden').value === 'true')
+          return
+
+        const rawTag = String(node.rawName ?? node.name ?? '')
+        const role = resolveRole(rawTag, getVueAttr(node, 'role').value)
+        if (!role)
+          return
+
+        const ariaLabel = getVueAttr(node, 'aria-label').value
+        const alt = getVueAttr(node, 'alt').value
+        const title = getVueAttr(node, 'title').value
+        const collected = collectVueText(node)
+        const visibleText = collected.hasDynamic ? '' : collected.text
+
+        let accName = ''
+        let visibleLabel: string | undefined
+        if (role === 'img') {
+          accName = ariaLabel ?? alt ?? title ?? ''
+        }
+        else if (role === 'link' || role === 'button') {
+          if (ariaLabel) {
+            accName = ariaLabel
+            if (visibleText)
+              visibleLabel = visibleText
+          }
+          else if (collected.hasDynamic) {
+            return
+          }
+          else if (visibleText) {
+            accName = visibleText
+          }
+          else {
+            accName = title ?? ''
+          }
+        }
+        else if (role === 'heading') {
+          if (!ariaLabel && collected.hasDynamic)
+            return
+          accName = ariaLabel ?? visibleText
+        }
+        else if (role === 'input') {
+          if (getVueAttr(node, 'type').value === 'hidden')
+            return
+          accName = ariaLabel ?? getVueAttr(node, 'placeholder').value ?? title ?? ''
+        }
+
+        if (!accName)
+          return
+
+        const parentEl = node.parent?.type === 'VElement' ? node.parent : undefined
+        const adjacent = parentEl ? collectVueText(parentEl, node).text : ''
+        const interactive = role === 'link' || role === 'button' || hasInteractiveVueAncestor(node)
+        const urlHint = getVueAttr(node, 'src').value ?? getVueAttr(node, 'href').value ?? getVueAttr(node, 'to').value ?? ''
+        const isDownload = getVueAttr(node, 'download').present
+
+        reportIfDefect(node.startTag ?? node, {
+          role,
+          accName,
+          context: {
+            adjacentVisibleTextNoSelf: adjacent,
+            urlHint,
+            interactive,
+            duplicateCount: 1,
+            visibleLabel,
+            isDownload,
+          },
+        })
+      },
+    }
+
+    return defineTemplateBodyVisitor(vueVisitor, jsxVisitor)
+  },
+}

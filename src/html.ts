@@ -1,0 +1,330 @@
+import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import { normalizeText } from './rules.ts'
+
+interface HtmlNode {
+  tag: string
+  attrs: Record<string, string>
+  children: Array<HtmlNode | string>
+  parent?: HtmlNode
+  line: number
+}
+
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+])
+
+const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+const TAG_OR_TEXT_RE = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/gi
+const ENTITY_RE = /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi
+const NON_CONTENT_BLOCK_RE = /<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi
+const NON_NEWLINE_RE = /[^\n]/g
+const WS_SPLIT_RE = /\s+/
+const HEADING_TAG_RE = /^h[1-6]$/
+
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': '\'',
+  '&apos;': '\'',
+  '&nbsp;': ' ',
+}
+
+function decodeEntities(text: string): string {
+  return text.replace(ENTITY_RE, m => HTML_ENTITIES[m.toLowerCase()] ?? m)
+}
+
+function stripNonContentBlocks(html: string): string {
+  return html.replace(NON_CONTENT_BLOCK_RE, match =>
+    match.replace(NON_NEWLINE_RE, ' '))
+}
+
+function parseAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  ATTR_RE.lastIndex = 0
+  for (let match = ATTR_RE.exec(raw); match !== null; match = ATTR_RE.exec(raw)) {
+    const key = match[1].toLowerCase()
+    const val = match[2] ?? match[3] ?? match[4] ?? ''
+    attrs[key] = decodeEntities(val)
+  }
+  return attrs
+}
+
+function parseHtml(html: string): HtmlNode {
+  const cleaned = stripNonContentBlocks(html)
+  const root: HtmlNode = { tag: '#root', attrs: {}, children: [], line: 1 }
+  const stack: HtmlNode[] = [root]
+  let line = 1
+
+  TAG_OR_TEXT_RE.lastIndex = 0
+  for (let match = TAG_OR_TEXT_RE.exec(cleaned); match !== null; match = TAG_OR_TEXT_RE.exec(cleaned)) {
+    const token = match[0]
+    const tokenLine = line
+    for (let i = 0; i < token.length; i++) {
+      if (token.charCodeAt(i) === 10)
+        line++
+    }
+
+    if (token.startsWith('<!--'))
+      continue
+
+    const text = match[4]
+    if (text !== undefined) {
+      stack.at(-1)!.children.push(decodeEntities(text))
+      continue
+    }
+
+    const tag = (match[1] ?? '').toLowerCase()
+    if (!tag)
+      continue
+
+    const isClosing = token.startsWith('</')
+    if (isClosing) {
+      for (let i = stack.length - 1; i > 0; i--) {
+        if (stack[i].tag === tag) {
+          stack.length = i
+          break
+        }
+      }
+      continue
+    }
+
+    const attrs = parseAttributes(match[2] ?? '')
+    const selfClosing = match[3] === '/' || VOID_TAGS.has(tag)
+    const parent = stack.at(-1)!
+    const node: HtmlNode = { tag, attrs, children: [], parent, line: tokenLine }
+    parent.children.push(node)
+    if (!selfClosing)
+      stack.push(node)
+  }
+
+  return root
+}
+
+function isHiddenNode(node: HtmlNode): boolean {
+  let cur: HtmlNode | undefined = node
+  while (cur && cur.tag !== '#root') {
+    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true')
+      return true
+    cur = cur.parent
+  }
+  return false
+}
+
+function collectVisibleText(node: HtmlNode, exclude?: HtmlNode): string {
+  if (node === exclude)
+    return ''
+  if ('hidden' in node.attrs || node.attrs['aria-hidden'] === 'true')
+    return ''
+  const parts: string[] = []
+  for (const child of node.children) {
+    if (typeof child === 'string') {
+      const t = normalizeText(child)
+      if (t)
+        parts.push(t)
+    }
+    else if (child !== exclude) {
+      const t = collectVisibleText(child, exclude)
+      if (t)
+        parts.push(t)
+    }
+  }
+  return normalizeText(parts.join(' '))
+}
+
+function hasInteractiveAncestor(node: HtmlNode): boolean {
+  let cur = node.parent
+  while (cur && cur.tag !== '#root') {
+    if (cur.tag === 'a' || cur.tag === 'button' || cur.attrs.role === 'button' || cur.attrs.role === 'link')
+      return true
+    cur = cur.parent
+  }
+  return false
+}
+
+function findContextContainer(node: HtmlNode): HtmlNode | undefined {
+  let cur = node.parent
+  while (cur && cur.tag !== '#root') {
+    if (cur.tag === 'figure' || cur.tag === 'a' || cur.tag === 'button' || cur.tag === 'li' || cur.tag === 'article' || cur.tag === 'div' || cur.tag === 'p' || cur.tag === 'section')
+      return cur
+    cur = cur.parent
+  }
+  return node.parent
+}
+
+function buildSelector(node: HtmlNode): string {
+  if (node.attrs.id)
+    return `${node.tag}#${node.attrs.id}`
+  if (node.attrs.class) {
+    const first = node.attrs.class.trim().split(WS_SPLIT_RE)[0]
+    if (first)
+      return `${node.tag}.${first}`
+  }
+  return node.tag
+}
+
+function collectChildImgAlts(node: HtmlNode): string[] {
+  const alts: string[] = []
+  for (const child of node.children) {
+    if (typeof child === 'string')
+      continue
+    if (child.tag === 'img' && child.attrs.alt)
+      alts.push(normalizeText(child.attrs.alt))
+    else
+      alts.push(...collectChildImgAlts(child))
+  }
+  return alts.filter(Boolean)
+}
+
+/** Extract accessible-name inputs and surrounding DOM context from an HTML string. */
+export function extractFromHtml(html: string): NormalizedAccNameInput[] {
+  const root = parseHtml(html)
+  const labelsByFor = new Map<string, string>()
+
+  function indexLabels(node: HtmlNode): void {
+    if (node.tag === 'label' && node.attrs.for) {
+      const text = collectVisibleText(node)
+      if (text)
+        labelsByFor.set(node.attrs.for, text)
+    }
+    for (const child of node.children) {
+      if (typeof child !== 'string')
+        indexLabels(child)
+    }
+  }
+  indexLabels(root)
+
+  const items: NormalizedAccNameInput[] = []
+
+  function walk(node: HtmlNode): void {
+    if (node.tag !== '#root' && !isHiddenNode(node)) {
+      const roleAttr = (node.attrs.role ?? '').toLowerCase()
+      const isDecorative = roleAttr === 'presentation' || roleAttr === 'none'
+
+      if (!isDecorative) {
+        let role: ElementRole | undefined
+        let accName = ''
+        let visibleLabel: string | undefined
+        let urlHint = ''
+        let interactive = false
+        let isDownload = false
+
+        if (node.tag === 'img' || (node.tag === 'svg' && roleAttr === 'img')) {
+          role = 'img'
+          accName = normalizeText(node.attrs['aria-label'] ?? node.attrs.alt ?? node.attrs.title ?? '')
+          urlHint = node.attrs.src ?? node.parent?.attrs.href ?? ''
+          interactive = hasInteractiveAncestor(node)
+          isDownload = Boolean(node.parent && 'download' in node.parent.attrs)
+        }
+        else if (node.tag === 'a' || node.tag === 'button' || roleAttr === 'link' || roleAttr === 'button') {
+          role = (node.tag === 'button' || roleAttr === 'button') ? 'button' : 'link'
+          interactive = true
+          urlHint = node.attrs.href ?? ''
+          isDownload = 'download' in node.attrs
+          const visibleText = collectVisibleText(node)
+          const ariaLabel = normalizeText(node.attrs['aria-label'] ?? '')
+          const childImgAlts = collectChildImgAlts(node)
+          // Avoid double-reporting when a button or link wraps only an image with alt text.
+          if (ariaLabel) {
+            accName = ariaLabel
+            if (visibleText)
+              visibleLabel = visibleText
+          }
+          else if (visibleText) {
+            accName = visibleText
+          }
+          else if (childImgAlts.length === 0) {
+            accName = normalizeText(node.attrs.title ?? '')
+          }
+        }
+        else if (HEADING_TAG_RE.test(node.tag) || roleAttr === 'heading') {
+          role = 'heading'
+          accName = normalizeText(node.attrs['aria-label'] ?? collectVisibleText(node))
+        }
+        else if ((node.tag === 'input' && node.attrs.type !== 'hidden') || node.tag === 'textarea' || node.tag === 'select') {
+          role = 'input'
+          interactive = true
+          const labelFor = node.attrs.id ? labelsByFor.get(node.attrs.id) : undefined
+          const wrappingLabel = node.parent?.tag === 'label' ? collectVisibleText(node.parent, node) : undefined
+          const buttonVal = (node.attrs.type === 'submit' || node.attrs.type === 'button') ? node.attrs.value : undefined
+          accName = normalizeText(node.attrs['aria-label'] ?? labelFor ?? wrappingLabel ?? buttonVal ?? node.attrs.placeholder ?? node.attrs.title ?? '')
+        }
+
+        if (role && accName) {
+          const container = findContextContainer(node)
+          let adjacent = ''
+          if (container) {
+            if (container.tag === 'figure') {
+              const caption = container.children.find(
+                (c): c is HtmlNode => typeof c !== 'string' && c.tag === 'figcaption',
+              )
+              adjacent = caption ? collectVisibleText(caption) : collectVisibleText(container, node)
+            }
+            else {
+              adjacent = collectVisibleText(container, node)
+            }
+          }
+
+          items.push({
+            role,
+            accName,
+            selector: buildSelector(node),
+            line: node.line,
+            context: {
+              adjacentVisibleTextNoSelf: adjacent,
+              urlHint,
+              interactive,
+              duplicateCount: 1,
+              visibleLabel,
+              isDownload,
+            },
+          })
+        }
+      }
+    }
+
+    for (const child of node.children) {
+      if (typeof child !== 'string')
+        walk(child)
+    }
+  }
+
+  walk(root)
+
+  // Compute duplicateCount across distinct targets for interactive links and buttons.
+  const targetSets = new Map<string, Set<string>>()
+  for (const item of items) {
+    if (item.role === 'link' || item.role === 'button') {
+      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      let targets = targetSets.get(key)
+      if (!targets) {
+        targets = new Set<string>()
+        targetSets.set(key, targets)
+      }
+      targets.add(item.context.urlHint || `${item.selector ?? 'el'}@${item.line ?? 0}`)
+    }
+  }
+
+  for (const item of items) {
+    if (item.role === 'link' || item.role === 'button') {
+      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      item.context.duplicateCount = targetSets.get(key)?.size ?? 1
+    }
+  }
+
+  return items
+}

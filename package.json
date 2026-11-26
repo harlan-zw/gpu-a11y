@@ -1,0 +1,108 @@
+{
+  "name": "gpu-a11y",
+  "type": "module",
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.32.1",
+  "description": "Local semantic accessibility auditor. 441 KB int8 model, ~1 ms on CPU by default, optional WebGPU.",
+  "author": {
+    "name": "Harlan Wilton",
+    "email": "harlan@harlanzw.com",
+    "url": "https://harlanzw.com/"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/harlan-zw/gpu-a11y"
+  },
+  "keywords": [
+    "a11y",
+    "accessibility",
+    "wcag",
+    "alt-text",
+    "semantic",
+    "eslint",
+    "oxlint",
+    "axe-core",
+    "webgpu"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "browser": "./dist/browser.mjs",
+      "import": "./dist/index.mjs"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.mts",
+      "import": "./dist/browser.mjs"
+    },
+    "./webgpu": {
+      "types": "./dist/webgpu.d.mts",
+      "import": "./dist/webgpu.mjs"
+    },
+    "./eslint": {
+      "types": "./dist/eslint.d.mts",
+      "import": "./dist/eslint.mjs"
+    },
+    "./oxlint": {
+      "types": "./dist/oxlint.d.mts",
+      "import": "./dist/oxlint.mjs"
+    },
+    "./axe": {
+      "types": "./dist/axe.d.mts",
+      "import": "./dist/axe.mjs"
+    },
+    "./weights/meta.json": "./weights/meta.json"
+  },
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "bin": {
+    "gpu-a11y": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "weights/meta.json",
+    "weights/model2vec_mlp_int8.bin"
+  ],
+  "scripts": {
+    "build": "obuild",
+    "dev:prepare": "obuild --stub",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest",
+    "test:attw": "attw --pack --profile esm-only",
+    "prepack": "pnpm run build",
+    "release": "pnpm build && bumpp --output=CHANGELOG.md"
+  },
+  "peerDependencies": {
+    "axe-core": ">=4.0.0",
+    "eslint": ">=9.0.0"
+  },
+  "peerDependenciesMeta": {
+    "axe-core": {
+      "optional": true
+    },
+    "eslint": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@antfu/eslint-config": "catalog:",
+    "@arethetypeswrong/cli": "catalog:",
+    "@types/node": "catalog:",
+    "bumpp": "catalog:",
+    "eslint": "catalog:",
+    "eslint-plugin-harlanzw": "catalog:",
+    "lint-staged": "catalog:",
+    "obuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "vue-eslint-parser": "catalog:"
+  },
+  "lint-staged": {
+    "*.{js,ts,mjs,cjs,vue}": [
+      "pnpm exec eslint --fix"
+    ]
+  }
+}

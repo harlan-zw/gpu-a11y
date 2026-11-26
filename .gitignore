@@ -1,0 +1,12 @@
+node_modules
+dist
+.output
+.idea
+.vscode
+*.swp
+.DS_Store
+*.log
+coverage
+.env
+.env.*
+!.env.example

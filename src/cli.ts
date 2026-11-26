@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+import type { ElementAuditEntry, PageAuditReport } from './types.ts'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
+import { auditHtml } from './index.ts'
+
+export interface CliIo {
+  stdout: (line: string) => void
+  stderr: (line: string) => void
+  readStdin?: () => string
+}
+
+interface ParsedArgs {
+  command: 'check' | 'help' | 'version'
+  targets: string[]
+  json: boolean
+  sarif: boolean
+  ci: boolean
+  strict: boolean
+  rulesOnly: boolean
+  failThreshold?: number
+}
+
+const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (~1 ms on CPU, 441 KB int8 model)
+
+Usage:
+  gpu-a11y check <file-or-dir...> [options]
+
+Options:
+  --json               Output machine-readable JSON report
+  --sarif              Output SARIF v2.1.0 report for GitHub code scanning
+  --ci                 Exit with code 1 when any fail defect is found
+  --strict             Also treat low-confidence review items as failures with --ci
+  --threshold <0..1>   Override ML fail threshold (default: 0.85)
+  --rules-only         Run deterministic Layer 1 rules without the ML model
+  -h, --help           Show help
+  -v, --version        Show version
+`
+
+function parseArgs(argv: string[]): ParsedArgs {
+  let command: ParsedArgs['command'] = 'check'
+  const targets: string[] = []
+  let json = false
+  let sarif = false
+  let ci = false
+  let strict = false
+  let rulesOnly = false
+  let failThreshold: number | undefined
+
+  const args = [...argv]
+  if (args[0] === 'check')
+    args.shift()
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '-h' || arg === '--help') {
+      command = 'help'
+    }
+    else if (arg === '-v' || arg === '--version') {
+      command = 'version'
+    }
+    else if (arg === '--json') {
+      json = true
+    }
+    else if (arg === '--sarif') {
+      sarif = true
+    }
+    else if (arg === '--ci') {
+      ci = true
+    }
+    else if (arg === '--strict') {
+      strict = true
+    }
+    else if (arg === '--rules-only') {
+      rulesOnly = true
+    }
+    else if (arg === '--threshold' && args[i + 1]) {
+      failThreshold = Number(args[++i])
+    }
+    else if (!arg.startsWith('-') || arg === '-') {
+      targets.push(arg)
+    }
+  }
+
+  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold }
+}
+
+function collectHtmlFiles(target: string): string[] {
+  const full = resolve(target)
+  const stat = statSync(full)
+  if (stat.isFile())
+    return [full]
+  const out: string[] = []
+  for (const entry of readdirSync(full)) {
+    if (entry === 'node_modules' || entry === '.git')
+      continue
+    const child = join(full, entry)
+    const childStat = statSync(child)
+    if (childStat.isDirectory()) {
+      out.push(...collectHtmlFiles(child))
+    }
+    else {
+      const ext = extname(child).toLowerCase()
+      if (ext === '.html' || ext === '.htm')
+        out.push(child)
+    }
+  }
+  return out
+}
+
+function toSarif(fileReports: Array<{ file: string, report: PageAuditReport }>): Record<string, unknown> {
+  const results: Array<Record<string, unknown>> = []
+  for (const { file, report } of fileReports) {
+    for (const finding of report.findings) {
+      if (finding.outcome._tag !== 'Flag')
+        continue
+      results.push({
+        ruleId: finding.outcome.ruleId,
+        level: finding.outcome.status === 'fail' ? 'error' : 'warning',
+        message: {
+          text: `[${finding.outcome.defect}] "${finding.input.accName}": ${finding.outcome.reason}`,
+        },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: file },
+              region: { startLine: finding.input.line ?? 1 },
+            },
+          },
+        ],
+      })
+    }
+  }
+
+  return {
+    version: '2.1.0',
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'gpu-a11y',
+            informationUri: 'https://github.com/harlan-zw/gpu-a11y',
+          },
+        },
+        results,
+      },
+    ],
+  }
+}
+
+function formatFinding(file: string, entry: ElementAuditEntry): string {
+  if (entry.outcome._tag !== 'Flag')
+    return ''
+  const badge = entry.outcome.status === 'fail' ? 'FAIL' : 'REVIEW'
+  const pct = Math.round(entry.outcome.confidence * 100)
+  const loc = entry.input.line ? `${file}:${entry.input.line}` : file
+  const roleLabel = entry.input.role
+  return `  ${badge}  ${loc} (${entry.input.selector ?? roleLabel})\n        Spoken as: "${entry.input.accName}" (${roleLabel})\n        ${entry.outcome.defect} [${entry.outcome.source} ${pct}%]: ${entry.outcome.reason}`
+}
+
+/** Run the gpu-a11y CLI programmatically (returns process exit code). */
+export function runCli(argv: string[], io?: CliIo): number {
+  const out: CliIo = io ?? {
+    stdout: line => process.stdout.write(`${line}\n`),
+    stderr: line => process.stderr.write(`${line}\n`),
+    readStdin: () => readFileSync(0, 'utf8'),
+  }
+
+  const parsed = parseArgs(argv)
+  if (parsed.command === 'help' || (parsed.command === 'check' && parsed.targets.length === 0)) {
+    out.stdout(HELP_TEXT.trimEnd())
+    return parsed.command === 'help' ? 0 : 1
+  }
+  if (parsed.command === 'version') {
+    out.stdout('gpu-a11y 0.0.0')
+    return 0
+  }
+
+  const fileReports: Array<{ file: string, report: PageAuditReport }> = []
+  for (const target of parsed.targets) {
+    if (target === '-') {
+      const html = out.readStdin ? out.readStdin() : ''
+      fileReports.push({
+        file: 'stdin',
+        report: auditHtml(html, {
+          mode: parsed.rulesOnly ? 'rules' : 'hybrid',
+          failThreshold: parsed.failThreshold,
+        }),
+      })
+      continue
+    }
+
+    let files: string[]
+    try {
+      files = collectHtmlFiles(target)
+    }
+    catch (err) {
+      out.stderr(`gpu-a11y: cannot read "${target}": ${err instanceof Error ? err.message : String(err)}`)
+      return 1
+    }
+
+    for (const file of files) {
+      const html = readFileSync(file, 'utf8')
+      fileReports.push({
+        file,
+        report: auditHtml(html, {
+          mode: parsed.rulesOnly ? 'rules' : 'hybrid',
+          failThreshold: parsed.failThreshold,
+        }),
+      })
+    }
+  }
+
+  const totalFailed = fileReports.reduce((sum, r) => sum + r.report.failed, 0)
+  const totalReview = fileReports.reduce((sum, r) => sum + r.report.review, 0)
+  const totalChecked = fileReports.reduce((sum, r) => sum + r.report.total, 0)
+  const totalMs = fileReports.reduce((sum, r) => sum + r.report.durationMs, 0)
+
+  if (parsed.json) {
+    out.stdout(JSON.stringify({
+      files: fileReports,
+      summary: {
+        files: fileReports.length,
+        checked: totalChecked,
+        failed: totalFailed,
+        review: totalReview,
+        durationMs: Number(totalMs.toFixed(3)),
+      },
+    }, null, 2))
+  }
+  else if (parsed.sarif) {
+    out.stdout(JSON.stringify(toSarif(fileReports), null, 2))
+  }
+  else {
+    for (const { file, report } of fileReports) {
+      for (const finding of report.findings)
+        out.stdout(formatFinding(file, finding))
+    }
+    out.stdout(`\ngpu-a11y: checked ${totalChecked} elements across ${fileReports.length} file(s) in ${totalMs.toFixed(2)} ms (${totalFailed} fail, ${totalReview} review)`)
+  }
+
+  if (parsed.ci && (totalFailed > 0 || (parsed.strict && totalReview > 0)))
+    return 1
+  return 0
+}
+
+const isDirectExec = typeof process !== 'undefined'
+  && Array.isArray(process.argv)
+  && process.argv[1]
+  && (process.argv[1].endsWith('cli.mjs') || process.argv[1].endsWith('cli.ts'))
+
+if (isDirectExec)
+  process.exitCode = runCli(process.argv.slice(2))

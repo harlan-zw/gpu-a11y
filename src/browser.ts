@@ -1,0 +1,129 @@
+import type {
+  AccNameInput,
+  AsyncSemanticModel,
+  AuditOptions,
+  AuditOutcome,
+  ModelLoadError,
+  ModelMeta,
+  ModelThresholds,
+  PageAuditReport,
+  Result,
+  SemanticModel,
+} from './types.ts'
+import { auditBatchAsync, auditBatchWithModel, auditWithModel } from './auditor.ts'
+import { extractFromDocument } from './dom.ts'
+import { extractFromHtml } from './html.ts'
+import { createCpuModel } from './model-cpu.ts'
+import { createWebGpuModel, isWebGpuSupported } from './webgpu.ts'
+
+export { auditBatchAsync, auditBatchWithModel, auditWithModel, summarizeReport } from './auditor.ts'
+export { extractFromDocument } from './dom.ts'
+export type { DomElementLike, DomRootLike } from './dom.ts'
+export { extractCharHashes, extractRuleFeatures, fnv1a32, tokenizeWords } from './features.ts'
+export { extractFromHtml } from './html.ts'
+export { createCpuModel, decodeModelWeights, logitsToPrediction, writeFeatureVector } from './model-cpu.ts'
+export type { DecodedWeights } from './model-cpu.ts'
+export { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
+export { sha256Hex } from './sha256.ts'
+export type * from './types.ts'
+export { createWebGpuModel, isWebGpuSupported, MLP_WGSL_SHADER } from './webgpu.ts'
+
+export interface BrowserAuditor {
+  readonly backend: 'cpu'
+  auditAccName: (input: AccNameInput, options?: AuditOptions) => AuditOutcome
+  auditHtml: (html: string, options?: AuditOptions) => PageAuditReport
+  auditDocument: (root: Parameters<typeof extractFromDocument>[0], options?: AuditOptions) => PageAuditReport
+}
+
+export interface WebGpuAuditor {
+  readonly backend: 'webgpu'
+  auditBatch: (inputs: readonly AccNameInput[], options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
+  auditHtml: (html: string, options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
+  auditDocument: (root: Parameters<typeof extractFromDocument>[0], options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
+  dispose: () => void
+}
+
+/** Create a synchronous CPU auditor from a pre-loaded SemanticModel. */
+export function createBrowserAuditor(model: SemanticModel, defaults?: Omit<AuditOptions, 'model'>): BrowserAuditor {
+  return {
+    backend: 'cpu',
+    auditAccName(input, options) {
+      return auditWithModel(input, model, { ...defaults, ...options })
+    },
+    auditHtml(html, options) {
+      return auditBatchWithModel(extractFromHtml(html), model, { ...defaults, ...options })
+    },
+    auditDocument(root, options) {
+      return auditBatchWithModel(extractFromDocument(root), model, { ...defaults, ...options })
+    },
+  }
+}
+
+/** Create an async WebGPU auditor from a pre-loaded AsyncSemanticModel. */
+export function createWebGpuAuditor(model: AsyncSemanticModel, defaults?: Omit<AuditOptions, 'model'>): WebGpuAuditor {
+  return {
+    backend: 'webgpu',
+    auditBatch(inputs, options) {
+      return auditBatchAsync(inputs, model, { ...defaults, ...options })
+    },
+    auditHtml(html, options) {
+      return auditBatchAsync(extractFromHtml(html), model, { ...defaults, ...options })
+    },
+    auditDocument(root, options) {
+      return auditBatchAsync(extractFromDocument(root), model, { ...defaults, ...options })
+    },
+    dispose() {
+      model.dispose()
+    },
+  }
+}
+
+const TRAILING_SLASH_RE = /\/+$/
+
+/** Fetch meta.json and model2vec_mlp_int8.bin from a base URL in browsers or edge runtimes. */
+export async function loadWeightsFromUrl(
+  baseUrl: string,
+  fetcher: typeof fetch = globalThis.fetch,
+): Promise<Result<{ meta: ModelMeta, rawBytes: Uint8Array }, ModelLoadError>> {
+  const trimmed = baseUrl.replace(TRAILING_SLASH_RE, '')
+  const [metaRes, binRes] = await Promise.all([
+    fetcher(`${trimmed}/meta.json`),
+    fetcher(`${trimmed}/model2vec_mlp_int8.bin`),
+  ])
+  if (!metaRes.ok || !binRes.ok) {
+    return {
+      _tag: 'Err',
+      error: {
+        code: 'IoError',
+        message: `Failed to fetch model weights from ${trimmed} (${metaRes.status}/${binRes.status})`,
+      },
+    }
+  }
+  const [meta, buf] = await Promise.all([
+    metaRes.json() as Promise<ModelMeta>,
+    binRes.arrayBuffer(),
+  ])
+  return { _tag: 'Ok', value: { meta, rawBytes: new Uint8Array(buf) } }
+}
+
+/** Load the CPU or WebGPU model from a hosted weights URL (falls back to CPU if WebGPU is unavailable). */
+export async function loadModelFromUrl(
+  baseUrl: string,
+  options?: { backend?: 'cpu' | 'webgpu' | 'auto', thresholds?: ModelThresholds, fetcher?: typeof fetch },
+): Promise<Result<SemanticModel | AsyncSemanticModel, ModelLoadError>> {
+  const loaded = await loadWeightsFromUrl(baseUrl, options?.fetcher)
+  if (loaded._tag === 'Err')
+    return loaded
+
+  const backend = options?.backend ?? 'cpu'
+  if (backend === 'webgpu')
+    return createWebGpuModel(loaded.value.meta, loaded.value.rawBytes, options?.thresholds)
+
+  if (backend === 'auto' && isWebGpuSupported()) {
+    const gpu = await createWebGpuModel(loaded.value.meta, loaded.value.rawBytes, options?.thresholds)
+    if (gpu._tag === 'Ok')
+      return gpu
+  }
+
+  return createCpuModel(loaded.value.meta, loaded.value.rawBytes, options?.thresholds)
+}
