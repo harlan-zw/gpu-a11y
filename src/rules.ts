@@ -153,9 +153,10 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     if (GENERIC_INTERACTIVE.has(lower))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
 
+    // Flag repeated short labels only on links pointing to distinct URLs (avoids FP on per-row/per-dialog Close/Remove buttons).
     const wordCount = name.split(' ').length
-    if ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1))
-      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short interactive label repeats across distinct targets')
+    if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
+      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
   }
 
   if (sample.role === 'img' && (AI_SLOP_OPENER_RE.test(name) || name.length > 180))

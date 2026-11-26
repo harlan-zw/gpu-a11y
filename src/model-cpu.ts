@@ -1,6 +1,7 @@
 import type {
   AuditOutcome,
   DefectClass,
+  HeadSample,
   ModelLoadError,
   ModelMeta,
   ModelThresholds,
@@ -8,20 +9,34 @@ import type {
   RawPrediction,
   Result,
   SemanticModel,
+  V4HeadName,
 } from './types.ts'
-import { extractCharHashes, extractRuleFeatures, tokenizeWords } from './features.ts'
+import { extractCharHashesV4, extractV4Features, tokenizeWordsV4 } from './features-v4.ts'
 import { sha256Hex } from './sha256.ts'
 
-export interface DecodedWeights {
-  meta: ModelMeta
-  inDim: number
-  numClasses: number
-  wordMatrix: Float32Array
-  charMatrix: Float32Array
+export interface DecodedHeadWeights {
   fc1Weight: Float32Array
   fc1Bias: Float32Array
   fc2Weight: Float32Array
   fc2Bias: Float32Array
+  hiddenDim: number
+  numClasses: number
+}
+
+export interface DecodedWeights {
+  meta: ModelMeta
+  textInDim: number
+  wordMatrix: Float32Array
+  charMatrix: Float32Array
+  textProjWeight: Float32Array
+  textProjBias: Float32Array
+  filmProjWeight: Float32Array
+  filmProjBias: Float32Array
+  norm1Weight: Float32Array
+  norm2Weight: Float32Array
+  resFcWeight: Float32Array
+  resFcBias: Float32Array
+  heads: Record<V4HeadName, DecodedHeadWeights>
 }
 
 function readRowwiseInt8ToFloat32(
@@ -85,16 +100,63 @@ function poolMatrixRows(ids: number[], mat: Float32Array, dim: number, normalize
   return out
 }
 
-function dot(a: Float32Array, b: Float32Array): number {
-  let s = 0
-  for (let i = 0; i < a.length; i++)
-    s += a[i] * b[i]
-  return s
+function silu(x: number): number {
+  return x / (1 + Math.exp(-x))
 }
 
-/** Verify SHA-256 and dequantize the row-wise int8 model buffer into Float32 tensors. */
+function rmsNorm(input: Float32Array, weight: Float32Array, eps: number, out: Float32Array): void {
+  let sq = 0
+  for (let i = 0; i < input.length; i++)
+    sq += input[i] * input[i]
+  const invRms = 1 / Math.sqrt(sq / input.length + eps)
+  for (let i = 0; i < input.length; i++)
+    out[i] = input[i] * invRms * weight[i]
+}
+
+function linear(x: Float32Array, w: Float32Array, b: Float32Array, rows: number, cols: number, out: Float32Array): void {
+  for (let r = 0; r < rows; r++) {
+    let sum = b[r]
+    const base = r * cols
+    for (let c = 0; c < cols; c++)
+      sum += w[base + c] * x[c]
+    out[r] = sum
+  }
+}
+
+function describeDefect(defect: Exclude<DefectClass, 'ok'>): string {
+  switch (defect) {
+    case 'visual-not-functional':
+      return 'Interactive control describes icon appearance instead of its action'
+    case 'redundant-with-context':
+      return 'Accessible name repeats surrounding visible text'
+    case 'generic-placeholder':
+      return 'Accessible name uses generic placeholder wording'
+    case 'ai-slop-verbose':
+      return 'Alt text is overly verbose or formulaic'
+    case 'filename-or-code':
+      return 'Accessible name looks like a filename or code identifier'
+    case 'ambiguous-in-context':
+      return 'Accessible name is ambiguous in its surrounding context'
+    case 'role-echo-in-label':
+      return 'aria-label redundantly repeats the element ARIA role'
+    case 'meaningless-landmark-or-dialog':
+      return 'Landmark or dialog aria-label uses a generic container name'
+    case 'label-placeholder-contradiction':
+      return 'Input aria-label contradicts its placeholder'
+    case 'paraphrased-label-echo':
+      return 'Description merely restates the field label without adding information'
+    case 'vague-error-or-filler':
+      return 'Error or description is too vague to help the user fix the issue'
+    case 'assertive-abuse':
+      return 'Routine or success update interrupts screen readers via alert/assertive live region'
+    case 'context-free-status':
+      return 'Live-region announcement is too terse to understand without visual context'
+  }
+}
+
+/** Verify SHA-256 and dequantize the v4 4-head FiLM-ResMLP int8 binary buffer. */
 export function decodeModelWeights(meta: ModelMeta, rawBytes: Uint8Array): Result<DecodedWeights, ModelLoadError> {
-  if (meta.format !== 'm2v-char-mlp-int8-v2') {
+  if (meta.format !== 'm2v-film-resmlp-int8-v4') {
     return {
       _tag: 'Err',
       error: { code: 'InvalidFormat', message: `Unsupported weight format: ${String(meta.format)}` },
@@ -120,76 +182,127 @@ export function decodeModelWeights(meta: ModelMeta, rawBytes: Uint8Array): Resul
   const char = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.charBuckets, meta.charDim)
   pos = char.nextOffset
 
-  // Layout omits v_url by design: [v_name, v_adj, cos(v_name, v_adj), v_char, 24 rule features].
-  const inDim = meta.wordDim * 2 + 1 + meta.charDim + meta.numRuleFeatures
-  const fc1W = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.hiddenDim, inDim)
-  pos = fc1W.nextOffset
-  const fc1B = readFloat32Vec(view, pos, meta.hiddenDim)
-  pos = fc1B.nextOffset
+  const textInDim = meta.wordDim * 4 + 1 + meta.charDim
+  const textProjW = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.trunkDim, textInDim)
+  pos = textProjW.nextOffset
+  const textProjB = readFloat32Vec(view, pos, meta.trunkDim)
+  pos = textProjB.nextOffset
 
-  const numClasses = meta.classes.length
-  const fc2W = readRowwiseInt8ToFloat32(view, rawBytes, pos, numClasses, meta.hiddenDim)
-  pos = fc2W.nextOffset
-  const fc2B = readFloat32Vec(view, pos, numClasses)
+  const filmProjW = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.trunkDim * 2, meta.numRuleFeatures)
+  pos = filmProjW.nextOffset
+  const filmProjB = readFloat32Vec(view, pos, meta.trunkDim * 2)
+  pos = filmProjB.nextOffset
+
+  const norm1W = readFloat32Vec(view, pos, meta.trunkDim)
+  pos = norm1W.nextOffset
+  const norm2W = readFloat32Vec(view, pos, meta.trunkDim)
+  pos = norm2W.nextOffset
+
+  const resFcW = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.trunkDim, meta.trunkDim)
+  pos = resFcW.nextOffset
+  const resFcB = readFloat32Vec(view, pos, meta.trunkDim)
+  pos = resFcB.nextOffset
+
+  const heads = {} as Record<V4HeadName, DecodedHeadWeights>
+  for (const h of meta.headOrder) {
+    const hm = meta.heads[h]
+    const numClasses = hm.classes.length
+    const fc1W = readRowwiseInt8ToFloat32(view, rawBytes, pos, hm.hiddenDim, meta.trunkDim)
+    pos = fc1W.nextOffset
+    const fc1B = readFloat32Vec(view, pos, hm.hiddenDim)
+    pos = fc1B.nextOffset
+    const fc2W = readRowwiseInt8ToFloat32(view, rawBytes, pos, numClasses, hm.hiddenDim)
+    pos = fc2W.nextOffset
+    const fc2B = readFloat32Vec(view, pos, numClasses)
+    pos = fc2B.nextOffset
+    heads[h] = {
+      fc1Weight: fc1W.matrix,
+      fc1Bias: fc1B.vec,
+      fc2Weight: fc2W.matrix,
+      fc2Bias: fc2B.vec,
+      hiddenDim: hm.hiddenDim,
+      numClasses,
+    }
+  }
 
   return {
     _tag: 'Ok',
     value: {
       meta,
-      inDim,
-      numClasses,
+      textInDim,
       wordMatrix: word.matrix,
       charMatrix: char.matrix,
-      fc1Weight: fc1W.matrix,
-      fc1Bias: fc1B.vec,
-      fc2Weight: fc2W.matrix,
-      fc2Bias: fc2B.vec,
+      textProjWeight: textProjW.matrix,
+      textProjBias: textProjB.vec,
+      filmProjWeight: filmProjW.matrix,
+      filmProjBias: filmProjB.vec,
+      norm1Weight: norm1W.vec,
+      norm2Weight: norm2W.vec,
+      resFcWeight: resFcW.matrix,
+      resFcBias: resFcB.vec,
+      heads,
     },
   }
 }
 
-/** Populate one model input row of length `weights.inDim` at `targetOffset`. */
-export function writeFeatureVector(
+/** Populate the shared text pair vector (`textInDim`) and 28-dim DOM rule feature vector. */
+export function writeV4FeatureVectors(
   weights: DecodedWeights,
-  sample: Pick<NormalizedAccNameInput, 'role' | 'accName' | 'context'>,
-  target: Float32Array,
-  targetOffset = 0,
+  sample: HeadSample,
+  textTarget: Float32Array,
+  textOffset: number,
+  ruleTarget: Float32Array,
+  ruleOffset: number,
 ): void {
   const { meta } = weights
   const vocab = meta.vocab
-  const wName = tokenizeWords(sample.accName).map(t => vocab[t] ?? 0)
-  const wAdj = tokenizeWords(sample.context.adjacentVisibleTextNoSelf).map(t => vocab[t] ?? 0)
-  const cHashes = extractCharHashes(sample.accName, meta.charBuckets)
-  const ruleFeats = extractRuleFeatures(sample)
+  const secondary = sample.secondaryText ?? sample.context?.adjacentVisibleTextNoSelf ?? ''
+  const w1 = tokenizeWordsV4(sample.primaryText).map(t => vocab[t] ?? 0)
+  const w2 = tokenizeWordsV4(secondary).map(t => vocab[t] ?? 0)
+  const cHashes = extractCharHashesV4(sample.primaryText, meta.charBuckets)
+  const rf = extractV4Features(sample)
 
-  const vName = poolMatrixRows(wName, weights.wordMatrix, meta.wordDim, true)
-  const vAdj = poolMatrixRows(wAdj, weights.wordMatrix, meta.wordDim, true)
-  const vChar = poolMatrixRows(cHashes, weights.charMatrix, meta.charDim, false)
+  const v1 = poolMatrixRows(w1, weights.wordMatrix, meta.wordDim, true)
+  const v2 = poolMatrixRows(w2, weights.wordMatrix, meta.wordDim, true)
+  const vc = poolMatrixRows(cHashes, weights.charMatrix, meta.charDim, false)
 
-  let o = targetOffset
-  target.set(vName, o)
+  let o = textOffset
+  textTarget.set(v1, o)
   o += meta.wordDim
-  target.set(vAdj, o)
+  textTarget.set(v2, o)
   o += meta.wordDim
-  target[o++] = dot(vName, vAdj)
-  target.set(vChar, o)
-  o += meta.charDim
-  target.set(ruleFeats, o)
+  let cos = 0
+  for (let d = 0; d < meta.wordDim; d++) {
+    const prod = v1[d] * v2[d]
+    textTarget[o + d] = prod
+    cos += prod
+  }
+  o += meta.wordDim
+  for (let d = 0; d < meta.wordDim; d++)
+    textTarget[o + d] = Math.abs(v1[d] - v2[d])
+  o += meta.wordDim
+  textTarget[o++] = cos
+  textTarget.set(vc, o)
+
+  ruleTarget.set(rf, ruleOffset)
 }
 
-/** Apply temperature-scaled softmax and map probabilities to a tagged AuditOutcome. */
+/** Convert raw head logits into calibrated probabilities and a WCAG-invariant AuditOutcome. */
 export function logitsToPrediction(
   meta: ModelMeta,
+  head: V4HeadName,
+  sample: HeadSample,
   logits: Float32Array,
   thresholds?: ModelThresholds,
 ): RawPrediction {
-  const numClasses = meta.classes.length
-  const invT = 1 / meta.temperature
+  const hm = meta.heads[head]
+  const numClasses = hm.classes.length
+  const invT = 1 / hm.temperature
   let maxScaled = -Infinity
   for (let r = 0; r < numClasses; r++) {
-    const scaled = logits[r] * invT
-    if (scaled > maxScaled)
-      maxScaled = scaled
+    const sc = logits[r] * invT
+    if (sc > maxScaled)
+      maxScaled = sc
   }
 
   const probs = new Float32Array(numClasses)
@@ -202,65 +315,79 @@ export function logitsToPrediction(
   for (let r = 0; r < numClasses; r++)
     probs[r] /= expSum
 
-  const failProb = 1 - probs[0]
+  let failProb = 1 - probs[0]
   let bestDefectIdx = 1
   for (let r = 2; r < numClasses; r++) {
     if (probs[r] > probs[bestDefectIdx])
       bestDefectIdx = r
   }
-  const defect = meta.classes[bestDefectIdx] as Exclude<DefectClass, 'ok'>
-  const failThreshold = thresholds?.failThreshold ?? meta.failThreshold
-  const reviewThreshold = thresholds?.reviewThreshold ?? meta.reviewThreshold
+  let defect: DefectClass = hm.classes[bestDefectIdx]
 
-  const outcome: AuditOutcome = failProb >= failThreshold
+  // Structural WCAG role invariants for Head 0 (`accname`):
+  // - `redundant-with-context` and `ai-slop-verbose` apply only to `img` alt text.
+  // - `visual-not-functional` applies only to interactive controls.
+  if (head === 'accname') {
+    const role = sample.role.toLowerCase()
+    const isImg = role === 'img'
+    const isInteractive = Boolean(sample.context?.interactive)
+    let suppressed = 0
+    const allowed: boolean[] = hm.classes.map((cls, idx) => {
+      if (idx === 0)
+        return true
+      if ((cls === 'redundant-with-context' || cls === 'ai-slop-verbose') && !isImg)
+        return false
+      if (cls === 'visual-not-functional' && !isInteractive)
+        return false
+      return true
+    })
+    for (let r = 1; r < numClasses; r++) {
+      if (!allowed[r])
+        suppressed += probs[r]
+    }
+    failProb = Math.max(0, 1 - probs[0] - suppressed)
+    let bestAllowed = -1
+    for (let r = 1; r < numClasses; r++) {
+      if (allowed[r] && (bestAllowed === -1 || probs[r] > probs[bestAllowed]))
+        bestAllowed = r
+    }
+    defect = bestAllowed === -1 ? 'ok' : hm.classes[bestAllowed]
+  }
+
+  const failThreshold = thresholds?.failThreshold ?? hm.failThreshold
+  const reviewThreshold = thresholds?.reviewThreshold ?? hm.reviewThreshold
+
+  const outcome: AuditOutcome = (failProb >= failThreshold && defect !== 'ok')
     ? {
         _tag: 'Flag',
         status: 'fail',
         defect,
         confidence: failProb,
         reason: describeDefect(defect),
-        ruleId: 'gpu-a11y/model',
+        ruleId: `gpu-a11y/${head}`,
         source: 'model',
       }
-    : failProb >= reviewThreshold
-      ? {
-          _tag: 'Flag',
-          status: 'review',
-          defect,
-          confidence: failProb,
-          reason: `Review suggested: ${describeDefect(defect).toLowerCase()}`,
-          ruleId: 'gpu-a11y/model',
-          source: 'model',
-        }
-      : {
-          _tag: 'Pass',
-          status: 'pass',
-          defect: 'ok',
-          confidence: probs[0],
-          reason: 'Below review threshold',
-        }
+    : (failProb >= reviewThreshold && defect !== 'ok')
+        ? {
+            _tag: 'Flag',
+            status: 'review',
+            defect,
+            confidence: failProb,
+            reason: `Review suggested: ${describeDefect(defect).toLowerCase()}`,
+            ruleId: `gpu-a11y/${head}`,
+            source: 'model',
+          }
+        : {
+            _tag: 'Pass',
+            status: 'pass',
+            defect: 'ok',
+            confidence: probs[0],
+            reason: 'Below review threshold',
+          }
 
-  return { logits, probs, failProb, outcome }
+  return { head, logits, probs, failProb, outcome }
 }
 
-function describeDefect(defect: Exclude<DefectClass, 'ok'>): string {
-  switch (defect) {
-    case 'visual-not-functional':
-      return 'Interactive control describes icon appearance instead of its action'
-    case 'redundant-with-context':
-      return 'Accessible name repeats surrounding visible text'
-    case 'generic-placeholder':
-      return 'Accessible name uses generic placeholder wording'
-    case 'ai-slop-verbose':
-      return 'Alt text is overly verbose or formulaic'
-    case 'filename-or-code':
-      return 'Accessible name looks like a filename or code identifier'
-    case 'ambiguous-in-context':
-      return 'Accessible name is ambiguous in its surrounding context'
-  }
-}
-
-/** Create a synchronous zero-dependency CPU model from pre-loaded meta and int8 weight bytes. */
+/** Create a synchronous zero-dependency CPU model for all 4 v4 FiLM-ResMLP heads. */
 export function createCpuModel(
   meta: ModelMeta,
   rawBytes: Uint8Array,
@@ -271,30 +398,52 @@ export function createCpuModel(
     return decoded
 
   const w = decoded.value
-  const xBuf = new Float32Array(w.inDim)
-  const hBuf = new Float32Array(meta.hiddenDim)
+  const textBuf = new Float32Array(w.textInDim)
+  const ruleBuf = new Float32Array(meta.numRuleFeatures)
+  const h0Buf = new Float32Array(meta.trunkDim)
+  const filmBuf = new Float32Array(meta.trunkDim * 2)
+  const normBuf = new Float32Array(meta.trunkDim)
+  const h1Buf = new Float32Array(meta.trunkDim)
+  const resBuf = new Float32Array(meta.trunkDim)
+  const trunkBuf = new Float32Array(meta.trunkDim)
+
+  function predictHead(head: V4HeadName, sample: HeadSample, thresholds?: ModelThresholds): RawPrediction {
+    writeV4FeatureVectors(w, sample, textBuf, 0, ruleBuf, 0)
+
+    linear(textBuf, w.textProjWeight, w.textProjBias, meta.trunkDim, w.textInDim, h0Buf)
+    linear(ruleBuf, w.filmProjWeight, w.filmProjBias, meta.trunkDim * 2, meta.numRuleFeatures, filmBuf)
+    rmsNorm(h0Buf, w.norm1Weight, meta.rmsEps, normBuf)
+    for (let i = 0; i < meta.trunkDim; i++)
+      h1Buf[i] = h0Buf[i] + silu(normBuf[i] * (1 + filmBuf[i]) + filmBuf[meta.trunkDim + i])
+
+    rmsNorm(h1Buf, w.norm2Weight, meta.rmsEps, normBuf)
+    linear(normBuf, w.resFcWeight, w.resFcBias, meta.trunkDim, meta.trunkDim, resBuf)
+    for (let i = 0; i < meta.trunkDim; i++)
+      trunkBuf[i] = h1Buf[i] + silu(resBuf[i])
+
+    const hw = w.heads[head]
+    const hh = new Float32Array(hw.hiddenDim)
+    linear(trunkBuf, hw.fc1Weight, hw.fc1Bias, hw.hiddenDim, meta.trunkDim, hh)
+    for (let i = 0; i < hw.hiddenDim; i++)
+      hh[i] = silu(hh[i])
+
+    const logits = new Float32Array(hw.numClasses)
+    linear(hh, hw.fc2Weight, hw.fc2Bias, hw.numClasses, hw.hiddenDim, logits)
+
+    return logitsToPrediction(meta, head, sample, logits, thresholds ?? defaultThresholds)
+  }
 
   function predict(sample: NormalizedAccNameInput, thresholds?: ModelThresholds): RawPrediction {
-    writeFeatureVector(w, sample, xBuf, 0)
-
-    for (let r = 0; r < meta.hiddenDim; r++) {
-      let sum = w.fc1Bias[r]
-      const base = r * w.inDim
-      for (let c = 0; c < w.inDim; c++)
-        sum += w.fc1Weight[base + c] * xBuf[c]
-      hBuf[r] = sum > 0 ? sum : 0
-    }
-
-    const logits = new Float32Array(w.numClasses)
-    for (let r = 0; r < w.numClasses; r++) {
-      let sum = w.fc2Bias[r]
-      const base = r * meta.hiddenDim
-      for (let c = 0; c < meta.hiddenDim; c++)
-        sum += w.fc2Weight[base + c] * hBuf[c]
-      logits[r] = sum
-    }
-
-    return logitsToPrediction(meta, logits, thresholds ?? defaultThresholds)
+    return predictHead(
+      'accname',
+      {
+        role: sample.role,
+        primaryText: sample.accName,
+        secondaryText: sample.context.adjacentVisibleTextNoSelf,
+        context: sample.context,
+      },
+      thresholds,
+    )
   }
 
   return {
@@ -303,6 +452,7 @@ export function createCpuModel(
       backend: 'cpu',
       meta,
       predict,
+      predictHead,
       predictBatch(inputs, thresholds) {
         return inputs.map(item => predict(item, thresholds))
       },

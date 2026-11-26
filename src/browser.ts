@@ -21,8 +21,8 @@ export { extractFromDocument } from './dom.ts'
 export type { DomElementLike, DomRootLike } from './dom.ts'
 export { extractCharHashes, extractRuleFeatures, fnv1a32, tokenizeWords } from './features.ts'
 export { extractFromHtml } from './html.ts'
-export { createCpuModel, decodeModelWeights, logitsToPrediction, writeFeatureVector } from './model-cpu.ts'
-export type { DecodedWeights } from './model-cpu.ts'
+export { createCpuModel, decodeModelWeights, logitsToPrediction, writeV4FeatureVectors } from './model-cpu.ts'
+export type { DecodedHeadWeights, DecodedWeights } from './model-cpu.ts'
 export { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
 export { sha256Hex } from './sha256.ts'
 export type * from './types.ts'
@@ -87,8 +87,8 @@ export async function loadWeightsFromUrl(
 ): Promise<Result<{ meta: ModelMeta, rawBytes: Uint8Array }, ModelLoadError>> {
   const trimmed = baseUrl.replace(TRAILING_SLASH_RE, '')
   const [metaRes, binRes] = await Promise.all([
-    fetcher(`${trimmed}/meta.json`),
-    fetcher(`${trimmed}/model2vec_mlp_int8.bin`),
+    fetcher(`${trimmed}/meta_v4.json`),
+    fetcher(`${trimmed}/gpu_a11y_v4_int8.bin`),
   ])
   if (!metaRes.ok || !binRes.ok) {
     return {

@@ -1,15 +1,15 @@
 # gpu-a11y
 
-Local semantic accessibility auditor. Runs in ~1 ms on CPU by default with a 441 KB int8 model, plus an optional WebGPU compute backend.
+Local multi-head semantic accessibility classifier. Runs in ~3.5 ms per 50 elements on CPU by default with a 716 KB int8 model (`minishlab/blink-8M` + 2-block FiLM ResMLP), plus an optional WebGPU compute backend.
 
-`axe-core` catches missing attributes. `gpu-a11y` catches bad accessible names that pass every automated checker: icon descriptions like `"magnifying glass icon"` on buttons, paraphrased caption repetition, filenames, and AI-slop alt text.
+`axe-core` catches missing attributes. `gpu-a11y` catches semantic accessibility failures that pass automated checkers: icon descriptions like `"magnifying glass icon"` on buttons, `<nav aria-label="Main navigation">` role echo, vague `"Invalid input"` errors, and `role="alert"` abuse on routine success updates.
 
-## Why
+## Four semantic heads (1 shared int8 backbone)
 
-- **Zero dependencies**: pure TypeScript, works in Node, browsers, Workers, Playwright, ESLint, and Oxlint.
-- **CPU by default, optional WebGPU**: ~1.03 ms per 50-element page on single-thread Node CPU; WebGPU WGSL compute available for large browser batches.
-- **High precision**: combines deterministic DOM rules (Layer 1) with a distilled 441 KB int8 `Model2Vec + Char Hash MLP` (Layer 2).
-- **No brand traps**: passes real brand and action labels (`"Banner Health"`, `"ClickUp"`, `"Delete invoice"`) with 0.0% false positives on our trap suite.
+- **Head 0 (`accname`)**: `generic-placeholder`, `redundant-with-context`, `visual-not-functional`, `ai-slop-verbose` + deterministic DOM rules.
+- **Head 1 (`aria-label`)**: `role-echo-in-label`, `meaningless-landmark-or-dialog`, `label-placeholder-contradiction`.
+- **Head 2 (`aria-description`)**: `paraphrased-label-echo`, `vague-error-or-filler` (WCAG 3.3.1 / 3.3.3).
+- **Head 3 (`aria-live`)**: `assertive-abuse`, `context-free-status` (WCAG 4.1.3).
 
 ## Install
 
@@ -30,14 +30,18 @@ pnpm exec gpu-a11y check ./dist --sarif > gpu-a11y.sarif
 ### Node / Vitest / Playwright
 
 ```ts
-import { auditAccName, auditHtml } from 'gpu-a11y'
+import {
+  auditAccName,
+  auditAriaDescription,
+  auditAriaLabel,
+  auditAriaLive,
+  auditHtml,
+} from 'gpu-a11y'
 
-const single = auditAccName({
-  role: 'img',
-  accName: 'magnifying glass icon',
-  context: { interactive: true },
-})
-// { _tag: 'Flag', status: 'fail', defect: 'visual-not-functional', confidence: 0.99, ... }
+auditAccName({ role: 'img', accName: 'magnifying glass icon', context: { interactive: true } })
+auditAriaLabel({ role: 'dialog', ariaLabel: 'Modal' })
+auditAriaDescription({ description: 'Invalid input', fieldLabel: 'Email address' })
+auditAriaLive({ text: 'Copied to clipboard', politeness: 'assertive', role: 'alert' })
 
 const report = auditHtml(`
   <button><img src="/search.svg" alt="magnifying glass icon"></button>
@@ -92,19 +96,20 @@ if (loaded._tag === 'Ok' && loaded.value.backend === 'webgpu') {
 }
 ```
 
-## Benchmarks
+## Verified v4 benchmarks
 
-Measured on 385 held-out samples across four suites (`w3c-act`, `accessguru`, `mozilla-alt`, `brand-and-context-traps`):
+Scored by `pnpm eval` (`eval/run-eval.ts`) on internal holdouts and external third-party Zero-FPR benchmarks:
 
 | Metric | Value |
 | --- | --- |
-| Gzipped weight payload | 440.7 KB |
-| Inference speed (50 elements, Node CPU) | 1.03 ms |
-| PyTorch int8 numerical parity | 4.99e-7 max prob diff |
-| Overall precision / FPR (`threshold = 0.85`) | 93.9% P / 1.1% FPR |
-| Brand & context traps (46 cases) | 94.1% F1 / 100% P / 0.0% FPR |
-| Visual-not-functional icons (10 cases) | 10 / 10 |
-| Mozilla clean photos (202 cases) | 0.0% FPR |
+| Gzipped weight payload (all 4 heads) | 715.8 KB |
+| PyTorch int8 numerical parity (48 fixtures, 4 heads) | 5.61e-7 max prob diff |
+| External Zero-FPR: `w3c/aria-practices #ex1` (76 widgets, 452 els) | 0.88% FPR (1 ML FP) |
+| External Zero-FPR: `cognium/a11y-benchmark` safe (93 files, 750 els) | 0.27% FPR (0 ML FPs) |
+| Head 0 (`accname`, 421 rows) | 97.5% P / 0.3% FPR / 0.0% short-button FPR |
+| Head 1 (`aria-label`, 96 rows) | 100.0% P / 0.0% FPR |
+| Head 2 (`aria-description`, 88 rows) | 95.7% F1 / 100.0% P / 0.0% FPR |
+| Head 3 (`aria-live`, 88 rows) | 100.0% P / 0.0% FPR / 89.6% Recall@1%FPR |
 
 See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details and dataset licensing.
 

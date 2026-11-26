@@ -11,10 +11,10 @@ export default antfu(
     },
   },
   {
-    ignores: ['training/**', 'weights/**'],
+    ignores: ['training/**', 'weights/**', 'eval/.cache/**', 'eval/history.json'],
   },
   {
-    files: ['**/test/**/*.ts', '**/test/**/*.js'],
+    files: ['**/test/**/*.ts', '**/test/**/*.js', 'eval/**/*.ts'],
     rules: {
       'ts/no-unsafe-function-type': 'off',
       'no-console': 'off',

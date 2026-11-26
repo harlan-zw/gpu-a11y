@@ -1,15 +1,18 @@
 import type {
   AsyncSemanticModel,
+  HeadSample,
   ModelLoadError,
   ModelMeta,
   ModelThresholds,
-  NormalizedAccNameInput,
   RawPrediction,
   Result,
+  V4HeadName,
 } from './types.ts'
-import { decodeModelWeights, logitsToPrediction, writeFeatureVector } from './model-cpu.ts'
+import { decodeModelWeights, logitsToPrediction, writeV4FeatureVectors } from './model-cpu.ts'
+import { V4_FILM_RESMLP_WGSL } from './webgpu-v4.ts'
 
-/** Minimal WebGPU structural types to stay zero-dependency without @webgpu/types. */
+export const MLP_WGSL_SHADER = V4_FILM_RESMLP_WGSL
+
 interface GpuBufferLike {
   getMappedRange: () => ArrayBuffer
   mapAsync: (mode: number) => Promise<void>
@@ -55,56 +58,6 @@ const GPU_BUFFER_USAGE = {
 
 const GPU_MAP_MODE_READ = 0x0001
 
-/**
- * WGSL compute shader executing the exact 2-layer ReLU MLP (inDim -> hiddenDim -> numClasses)
- * across a batch of accessible-name feature vectors in a single compute pass.
- */
-export const MLP_WGSL_SHADER = /* wgsl */ `
-struct Params {
-  batchSize: u32,
-  inDim: u32,
-  hiddenDim: u32,
-  numClasses: u32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> inputs: array<f32>;
-@group(0) @binding(2) var<storage, read> fc1Weight: array<f32>;
-@group(0) @binding(3) var<storage, read> fc1Bias: array<f32>;
-@group(0) @binding(4) var<storage, read> fc2Weight: array<f32>;
-@group(0) @binding(5) var<storage, read> fc2Bias: array<f32>;
-@group(0) @binding(6) var<storage, read_write> outputs: array<f32>;
-
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let idx = gid.x;
-  if (idx >= params.batchSize) {
-    return;
-  }
-
-  let inBase = idx * params.inDim;
-  var hidden: array<f32, 128>;
-  for (var h: u32 = 0u; h < params.hiddenDim; h = h + 1u) {
-    var acc = fc1Bias[h];
-    let wBase = h * params.inDim;
-    for (var c: u32 = 0u; c < params.inDim; c = c + 1u) {
-      acc = acc + fc1Weight[wBase + c] * inputs[inBase + c];
-    }
-    hidden[h] = max(acc, 0.0);
-  }
-
-  let outBase = idx * params.numClasses;
-  for (var k: u32 = 0u; k < params.numClasses; k = k + 1u) {
-    var acc = fc2Bias[k];
-    let wBase = k * params.hiddenDim;
-    for (var h: u32 = 0u; h < params.hiddenDim; h = h + 1u) {
-      acc = acc + fc2Weight[wBase + h] * hidden[h];
-    }
-    outputs[outBase + k] = acc;
-  }
-}
-`
-
 function getNavigatorGpu(): NavigatorGpuLike | undefined {
   const nav = (globalThis as { navigator?: { gpu?: NavigatorGpuLike } }).navigator
   return nav?.gpu
@@ -124,7 +77,13 @@ function createStaticStorageBuffer(device: GpuDeviceLike, data: Float32Array): G
   return buffer
 }
 
-/** Create an optional WebGPU compute backend running the exact MLP in WGSL. */
+function f32ToU32Bits(v: number): number {
+  const buf = new ArrayBuffer(4)
+  new Float32Array(buf)[0] = v
+  return new Uint32Array(buf)[0]
+}
+
+/** Create an optional WebGPU compute backend running the v4 2-block FiLM-ResMLP across all 4 heads. */
 export async function createWebGpuModel(
   meta: ModelMeta,
   rawBytes: Uint8Array,
@@ -143,10 +102,10 @@ export async function createWebGpuModel(
     return decoded
 
   const w = decoded.value
-  if (meta.hiddenDim > 128) {
+  if (meta.trunkDim > 256) {
     return {
       _tag: 'Err',
-      error: { code: 'InvalidFormat', message: `WGSL shader supports hiddenDim <= 128, got ${meta.hiddenDim}` },
+      error: { code: 'InvalidFormat', message: `WGSL shader supports trunkDim <= 256, got ${meta.trunkDim}` },
     }
   }
 
@@ -159,39 +118,100 @@ export async function createWebGpuModel(
   }
 
   const device = await adapter.requestDevice()
-  const module = device.createShaderModule({ code: MLP_WGSL_SHADER })
+  const module = device.createShaderModule({ code: V4_FILM_RESMLP_WGSL })
   const pipeline = device.createComputePipeline({
     layout: 'auto',
     compute: { module, entryPoint: 'main' },
   })
   const bindGroupLayout = pipeline.getBindGroupLayout(0)
 
-  const fc1WBuf = createStaticStorageBuffer(device, w.fc1Weight)
-  const fc1BBuf = createStaticStorageBuffer(device, w.fc1Bias)
-  const fc2WBuf = createStaticStorageBuffer(device, w.fc2Weight)
-  const fc2BBuf = createStaticStorageBuffer(device, w.fc2Bias)
+  // Pack all trunk + head tensors into one contiguous float32 buffer to stay within WebGPU's 8-buffer limit.
+  const chunks: Float32Array[] = []
+  let totalFloats = 0
+  function appendChunk(arr: Float32Array): number {
+    const off = totalFloats
+    chunks.push(arr)
+    totalFloats += arr.length
+    return off
+  }
+
+  const offTextProjW = appendChunk(w.textProjWeight)
+  const offTextProjB = appendChunk(w.textProjBias)
+  const offFilmProjW = appendChunk(w.filmProjWeight)
+  const offFilmProjB = appendChunk(w.filmProjBias)
+  const offNorm1W = appendChunk(w.norm1Weight)
+  const offNorm2W = appendChunk(w.norm2Weight)
+  const offResFcW = appendChunk(w.resFcWeight)
+  const offResFcB = appendChunk(w.resFcBias)
+
+  const headOffsets = {} as Record<V4HeadName, { fc1W: number, fc1B: number, fc2W: number, fc2B: number }>
+  for (const h of meta.headOrder) {
+    const hw = w.heads[h]
+    headOffsets[h] = {
+      fc1W: appendChunk(hw.fc1Weight),
+      fc1B: appendChunk(hw.fc1Bias),
+      fc2W: appendChunk(hw.fc2Weight),
+      fc2B: appendChunk(hw.fc2Bias),
+    }
+  }
+
+  const packedWeights = new Float32Array(totalFloats)
+  let cursor = 0
+  for (const chunk of chunks) {
+    packedWeights.set(chunk, cursor)
+    cursor += chunk.length
+  }
+
+  const weightsBuf = createStaticStorageBuffer(device, packedWeights)
   const paramsBuf = device.createBuffer({
-    size: 16,
+    size: 80,
     usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
   })
+  const rmsEpsBits = f32ToU32Bits(meta.rmsEps)
 
-  async function predictBatch(
-    inputs: readonly NormalizedAccNameInput[],
+  async function predictHeadBatch(
+    head: V4HeadName,
+    samples: readonly HeadSample[],
     thresholds?: ModelThresholds,
   ): Promise<RawPrediction[]> {
-    const batchSize = inputs.length
+    const batchSize = samples.length
     if (batchSize === 0)
       return []
 
-    const hostInput = new Float32Array(batchSize * w.inDim)
+    const hw = w.heads[head]
+    const ho = headOffsets[head]
+    const hostText = new Float32Array(batchSize * w.textInDim)
+    const hostRule = new Float32Array(batchSize * meta.numRuleFeatures)
     for (let i = 0; i < batchSize; i++)
-      writeFeatureVector(w, inputs[i], hostInput, i * w.inDim)
+      writeV4FeatureVectors(w, samples[i], hostText, i * w.textInDim, hostRule, i * meta.numRuleFeatures)
 
-    const paramsData = new Uint32Array([batchSize, w.inDim, meta.hiddenDim, w.numClasses])
+    const paramsData = new Uint32Array([
+      batchSize,
+      w.textInDim,
+      meta.numRuleFeatures,
+      meta.trunkDim,
+      hw.hiddenDim,
+      hw.numClasses,
+      rmsEpsBits,
+      offTextProjW,
+      offTextProjB,
+      offFilmProjW,
+      offFilmProjB,
+      offNorm1W,
+      offNorm2W,
+      offResFcW,
+      offResFcB,
+      ho.fc1W,
+      ho.fc1B,
+      ho.fc2W,
+      ho.fc2B,
+      0,
+    ])
     device.queue.writeBuffer(paramsBuf, 0, paramsData)
 
-    const inputBuf = createStaticStorageBuffer(device, hostInput)
-    const outBytes = batchSize * w.numClasses * 4
+    const textInBuf = createStaticStorageBuffer(device, hostText)
+    const ruleInBuf = createStaticStorageBuffer(device, hostRule)
+    const outBytes = batchSize * hw.numClasses * 4
     const outputBuf = device.createBuffer({
       size: outBytes,
       usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
@@ -205,12 +225,10 @@ export async function createWebGpuModel(
       layout: bindGroupLayout,
       entries: [
         { binding: 0, resource: { buffer: paramsBuf } },
-        { binding: 1, resource: { buffer: inputBuf } },
-        { binding: 2, resource: { buffer: fc1WBuf } },
-        { binding: 3, resource: { buffer: fc1BBuf } },
-        { binding: 4, resource: { buffer: fc2WBuf } },
-        { binding: 5, resource: { buffer: fc2BBuf } },
-        { binding: 6, resource: { buffer: outputBuf } },
+        { binding: 1, resource: { buffer: textInBuf } },
+        { binding: 2, resource: { buffer: ruleInBuf } },
+        { binding: 3, resource: { buffer: weightsBuf } },
+        { binding: 4, resource: { buffer: outputBuf } },
       ],
     })
 
@@ -227,14 +245,15 @@ export async function createWebGpuModel(
     const allLogits = new Float32Array(readbackBuf.getMappedRange().slice(0))
     readbackBuf.unmap()
 
-    inputBuf.destroy()
+    textInBuf.destroy()
+    ruleInBuf.destroy()
     outputBuf.destroy()
     readbackBuf.destroy()
 
     const results: RawPrediction[] = []
     for (let i = 0; i < batchSize; i++) {
-      const slice = allLogits.slice(i * w.numClasses, (i + 1) * w.numClasses)
-      results.push(logitsToPrediction(meta, slice, thresholds ?? defaultThresholds))
+      const slice = allLogits.slice(i * hw.numClasses, (i + 1) * hw.numClasses)
+      results.push(logitsToPrediction(meta, head, samples[i], slice, thresholds ?? defaultThresholds))
     }
     return results
   }
@@ -244,12 +263,21 @@ export async function createWebGpuModel(
     value: {
       backend: 'webgpu',
       meta,
-      predictBatch,
+      predictHeadBatch,
+      predictBatch(inputs, thresholds) {
+        return predictHeadBatch(
+          'accname',
+          inputs.map(item => ({
+            role: item.role,
+            primaryText: item.accName,
+            secondaryText: item.context.adjacentVisibleTextNoSelf,
+            context: item.context,
+          })),
+          thresholds,
+        )
+      },
       dispose() {
-        fc1WBuf.destroy()
-        fc1BBuf.destroy()
-        fc2WBuf.destroy()
-        fc2BBuf.destroy()
+        weightsBuf.destroy()
         paramsBuf.destroy()
         device.destroy?.()
       },
