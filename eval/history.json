@@ -1,0 +1,278 @@
+{
+  "v3": {
+    "version": "v3",
+    "timestamp": "2026-11-26T06:37:13.717Z",
+    "format": "m2v-char-mlp-int8-v2",
+    "sha256": "fdcade51d89d",
+    "payloadRawKb": 512.4,
+    "payloadGzipKb": 439.2,
+    "cpu50P50Ms": 1.025,
+    "cpu50P95Ms": 1.832,
+    "parityMaxProbDiff": 4.99e-7,
+    "ece15": 0.117,
+    "recallAt1PctFpr": 39.82,
+    "slices": {
+      "w3c-act": {
+        "total": 95,
+        "tp": 23,
+        "fp": 13,
+        "fn": 21,
+        "tn": 38,
+        "precision": 63.89,
+        "recall": 52.27,
+        "f1": 57.5,
+        "fpr": 25.49,
+        "reviewCount": 0
+      },
+      "accessguru": {
+        "total": 24,
+        "tp": 10,
+        "fp": 0,
+        "fn": 14,
+        "tn": 0,
+        "precision": 100,
+        "recall": 41.67,
+        "f1": 58.82,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "mozilla-alt": {
+        "total": 220,
+        "tp": 0,
+        "fp": 0,
+        "fn": 18,
+        "tn": 202,
+        "precision": 100,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "brand-and-context-traps": {
+        "total": 46,
+        "tp": 24,
+        "fp": 2,
+        "fn": 3,
+        "tn": 17,
+        "precision": 92.31,
+        "recall": 88.89,
+        "f1": 90.57,
+        "fpr": 10.53,
+        "reviewCount": 0
+      },
+      "short-action-buttons": {
+        "total": 36,
+        "tp": 0,
+        "fp": 6,
+        "fn": 0,
+        "tn": 30,
+        "precision": 0,
+        "recall": 100,
+        "f1": 0,
+        "fpr": 16.67,
+        "reviewCount": 0
+      },
+      "ALL-v3-385": {
+        "total": 385,
+        "tp": 57,
+        "fp": 15,
+        "fn": 56,
+        "tn": 257,
+        "precision": 79.17,
+        "recall": 50.44,
+        "f1": 61.62,
+        "fpr": 5.51,
+        "reviewCount": 0
+      },
+      "ALL-v4-421": {
+        "total": 421,
+        "tp": 57,
+        "fp": 21,
+        "fn": 56,
+        "tn": 287,
+        "precision": 73.08,
+        "recall": 50.44,
+        "f1": 59.69,
+        "fpr": 6.82,
+        "reviewCount": 0
+      }
+    },
+    "external": {
+      "w3cApgEx1": {
+        "files": 76,
+        "elements": 452,
+        "falseFails": 46,
+        "fpr": 10.18
+      },
+      "veduisNonAxe": {
+        "pairs": 26,
+        "reachablePairs": 19,
+        "pairFlipAcc": 10.53,
+        "failHits": 5,
+        "passFps": 3
+      },
+      "cogniumSafe": {
+        "files": 93,
+        "elements": 750,
+        "falseFails": 37,
+        "fpr": 4.93
+      }
+    }
+  },
+  "v4": {
+    "version": "v4",
+    "timestamp": "2026-11-26T11:20:05.736Z",
+    "format": "m2v-film-resmlp-int8-v4",
+    "sha256": "6d2e3f103464",
+    "payloadRawKb": 802.9,
+    "payloadGzipKb": 715.8,
+    "cpu50P50Ms": 2.802,
+    "cpu50P95Ms": 2.933,
+    "parityMaxProbDiff": 5.61e-7,
+    "ece15": 0.1175,
+    "recallAt1PctFpr": 42.48,
+    "slices": {
+      "w3c-act": {
+        "total": 95,
+        "tp": 15,
+        "fp": 1,
+        "fn": 29,
+        "tn": 50,
+        "precision": 93.75,
+        "recall": 34.09,
+        "f1": 50,
+        "fpr": 1.96,
+        "reviewCount": 0
+      },
+      "accessguru": {
+        "total": 24,
+        "tp": 7,
+        "fp": 0,
+        "fn": 17,
+        "tn": 0,
+        "precision": 100,
+        "recall": 29.17,
+        "f1": 45.16,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "mozilla-alt": {
+        "total": 220,
+        "tp": 0,
+        "fp": 0,
+        "fn": 18,
+        "tn": 202,
+        "precision": 100,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "brand-and-context-traps": {
+        "total": 46,
+        "tp": 17,
+        "fp": 0,
+        "fn": 10,
+        "tn": 19,
+        "precision": 100,
+        "recall": 62.96,
+        "f1": 77.27,
+        "fpr": 0,
+        "reviewCount": 3
+      },
+      "short-action-buttons": {
+        "total": 36,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 36,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "ALL-v3-385": {
+        "total": 385,
+        "tp": 39,
+        "fp": 1,
+        "fn": 74,
+        "tn": 271,
+        "precision": 97.5,
+        "recall": 34.51,
+        "f1": 50.98,
+        "fpr": 0.37,
+        "reviewCount": 3
+      },
+      "ALL-v4-421": {
+        "total": 421,
+        "tp": 39,
+        "fp": 1,
+        "fn": 74,
+        "tn": 307,
+        "precision": 97.5,
+        "recall": 34.51,
+        "f1": 50.98,
+        "fpr": 0.32,
+        "reviewCount": 3
+      },
+      "head:aria-label": {
+        "total": 96,
+        "tp": 28,
+        "fp": 0,
+        "fn": 28,
+        "tn": 40,
+        "precision": 100,
+        "recall": 50,
+        "f1": 66.67,
+        "fpr": 0,
+        "reviewCount": 23
+      },
+      "head:aria-description": {
+        "total": 88,
+        "tp": 44,
+        "fp": 0,
+        "fn": 4,
+        "tn": 40,
+        "precision": 100,
+        "recall": 91.67,
+        "f1": 95.65,
+        "fpr": 0,
+        "reviewCount": 3
+      },
+      "head:aria-live": {
+        "total": 88,
+        "tp": 26,
+        "fp": 0,
+        "fn": 22,
+        "tn": 40,
+        "precision": 100,
+        "recall": 54.17,
+        "f1": 70.27,
+        "fpr": 0,
+        "reviewCount": 12
+      }
+    },
+    "external": {
+      "w3cApgEx1": {
+        "files": 76,
+        "elements": 452,
+        "falseFails": 4,
+        "fpr": 0.88
+      },
+      "veduisNonAxe": {
+        "pairs": 26,
+        "reachablePairs": 19,
+        "pairFlipAcc": 10.53,
+        "failHits": 3,
+        "passFps": 2
+      },
+      "cogniumSafe": {
+        "files": 93,
+        "elements": 750,
+        "falseFails": 2,
+        "fpr": 0.27
+      }
+    }
+  }
+}

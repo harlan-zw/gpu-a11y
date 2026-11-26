@@ -6,6 +6,15 @@ export type DefectClass
     | 'redundant-with-context'
     | 'visual-not-functional'
     | 'ai-slop-verbose'
+    | 'role-echo-in-label'
+    | 'meaningless-landmark-or-dialog'
+    | 'label-placeholder-contradiction'
+    | 'paraphrased-label-echo'
+    | 'vague-error-or-filler'
+    | 'assertive-abuse'
+    | 'context-free-status'
+
+export type V4HeadName = 'accname' | 'aria-label' | 'aria-description' | 'aria-live'
 
 export type ElementRole = 'img' | 'link' | 'button' | 'heading' | 'input'
 
@@ -22,6 +31,8 @@ export interface AccNameContext {
   visibleLabel?: string
   /** True when the link carries a download attribute where filenames can be valid. */
   isDownload?: boolean
+  /** Live-region politeness setting (`polite` or `assertive`). */
+  politeness?: string
 }
 
 export interface AccNameInput {
@@ -31,6 +42,30 @@ export interface AccNameInput {
   selector?: string
   line?: number
   column?: number
+}
+
+export interface AriaLabelInput {
+  role: string
+  ariaLabel: string
+  /** Placeholder (for inputs) or child heading text (for landmarks/dialogs). */
+  placeholderOrHeading?: string
+  selector?: string
+  line?: number
+}
+
+export interface AriaDescriptionInput {
+  description: string
+  fieldLabel: string
+  selector?: string
+  line?: number
+}
+
+export interface AriaLiveInput {
+  text: string
+  politeness: 'polite' | 'assertive'
+  role?: 'alert' | 'status' | string
+  selector?: string
+  line?: number
 }
 
 export interface NormalizedAccNameInput {
@@ -72,19 +107,28 @@ export interface ModelLoadError {
   message: string
 }
 
-export interface ModelMeta {
-  format: 'm2v-char-mlp-int8-v2'
-  sha256: string
+export interface HeadMeta {
   classes: DefectClass[]
+  hiddenDim: number
+  temperature: number
+  failThreshold: number
+  reviewThreshold: number
+  oofEce15?: number
+}
+
+export interface ModelMeta {
+  format: 'm2v-film-resmlp-int8-v4'
+  backbone: string
+  sha256: string
   vocabSize: number
   wordDim: number
   charBuckets: number
   charDim: number
-  hiddenDim: number
+  trunkDim: number
   numRuleFeatures: number
-  temperature: number
-  failThreshold: number
-  reviewThreshold: number
+  rmsEps: number
+  headOrder: V4HeadName[]
+  heads: Record<V4HeadName, HeadMeta>
   vocab: Record<string, number>
 }
 
@@ -94,16 +138,25 @@ export interface ModelThresholds {
 }
 
 export interface RawPrediction {
+  head: V4HeadName
   logits: Float32Array
   probs: Float32Array
   failProb: number
   outcome: AuditOutcome
 }
 
+export interface HeadSample {
+  role: string
+  primaryText: string
+  secondaryText?: string
+  context?: Partial<AccNameContext>
+}
+
 export interface SemanticModel {
   readonly backend: 'cpu'
   readonly meta: ModelMeta
   predict: (input: NormalizedAccNameInput, thresholds?: ModelThresholds) => RawPrediction
+  predictHead: (head: V4HeadName, sample: HeadSample, thresholds?: ModelThresholds) => RawPrediction
   predictBatch: (inputs: readonly NormalizedAccNameInput[], thresholds?: ModelThresholds) => RawPrediction[]
 }
 
@@ -111,13 +164,14 @@ export interface AsyncSemanticModel {
   readonly backend: 'webgpu'
   readonly meta: ModelMeta
   predictBatch: (inputs: readonly NormalizedAccNameInput[], thresholds?: ModelThresholds) => Promise<RawPrediction[]>
+  predictHeadBatch: (head: V4HeadName, samples: readonly HeadSample[], thresholds?: ModelThresholds) => Promise<RawPrediction[]>
   dispose: () => void
 }
 
 export interface AuditOptions {
-  /** Override ML fail threshold (default: meta.failThreshold = 0.85). */
+  /** Override ML fail threshold (defaults to per-head calibrated conformal threshold). */
   failThreshold?: number
-  /** Override ML review threshold (default: meta.reviewThreshold = 0.60). */
+  /** Override ML review threshold (defaults to per-head calibrated conformal threshold). */
   reviewThreshold?: number
   /** Choose hybrid (default), deterministic rules only, or ML model only. */
   mode?: 'hybrid' | 'rules' | 'model'
@@ -126,6 +180,7 @@ export interface AuditOptions {
 }
 
 export interface ElementAuditEntry {
+  head?: V4HeadName
   input: NormalizedAccNameInput
   outcome: AuditOutcome
 }

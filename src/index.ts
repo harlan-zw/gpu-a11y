@@ -1,5 +1,14 @@
 import type { DomRootLike } from './dom.ts'
-import type { AccNameInput, AuditOptions, AuditOutcome, PageAuditReport, SemanticModel } from './types.ts'
+import type {
+  AccNameInput,
+  AriaDescriptionInput,
+  AriaLabelInput,
+  AriaLiveInput,
+  AuditOptions,
+  AuditOutcome,
+  PageAuditReport,
+  SemanticModel,
+} from './types.ts'
 import { auditBatchWithModel, auditWithModel } from './auditor.ts'
 import { createBrowserAuditor } from './browser.ts'
 import { extractFromDocument } from './dom.ts'
@@ -31,9 +40,9 @@ export {
   sha256Hex,
   summarizeReport,
   tokenizeWords,
-  writeFeatureVector,
+  writeV4FeatureVectors,
 } from './browser.ts'
-export type { BrowserAuditor, DecodedWeights, DomElementLike, DomRootLike, WebGpuAuditor } from './browser.ts'
+export type { BrowserAuditor, DecodedHeadWeights, DecodedWeights, DomElementLike, DomRootLike, WebGpuAuditor } from './browser.ts'
 export { loadDefaultModelSync, loadModelFromDir } from './node-loader.ts'
 export type * from './types.ts'
 
@@ -48,9 +57,60 @@ function resolveModel(options?: AuditOptions): SemanticModel | undefined {
   return loaded.value
 }
 
-/** Audit one accessible name using bundled rules + 441 KB int8 CPU model. */
+/** Audit one accessible name using deterministic rules + v4 `accname` head. */
 export function auditAccName(input: AccNameInput, options?: AuditOptions): AuditOutcome {
   return auditWithModel(input, resolveModel(options), options)
+}
+
+/** Audit an `aria-label` for role-echo, meaningless landmark/dialog names, or placeholder contradiction (Head 1). */
+export function auditAriaLabel(input: AriaLabelInput, options?: AuditOptions): AuditOutcome {
+  const model = resolveModel(options)
+  if (!model)
+    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
+  return model.predictHead(
+    'aria-label',
+    {
+      role: input.role,
+      primaryText: input.ariaLabel,
+      secondaryText: input.placeholderOrHeading ?? '',
+      context: { interactive: input.role === 'button' || input.role === 'link' || input.role === 'input' },
+    },
+    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
+  ).outcome
+}
+
+/** Audit an `aria-describedby` or `aria-errormessage` string for label echo or vague error text (Head 2). */
+export function auditAriaDescription(input: AriaDescriptionInput, options?: AuditOptions): AuditOutcome {
+  const model = resolveModel(options)
+  if (!model)
+    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
+  return model.predictHead(
+    'aria-description',
+    {
+      role: 'input',
+      primaryText: input.description,
+      secondaryText: input.fieldLabel,
+      context: { interactive: true },
+    },
+    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
+  ).outcome
+}
+
+/** Audit an `aria-live` / `role="alert"` / `role="status"` message for assertive abuse or context-free wording (Head 3). */
+export function auditAriaLive(input: AriaLiveInput, options?: AuditOptions): AuditOutcome {
+  const model = resolveModel(options)
+  if (!model)
+    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason: 'Model disabled' }
+  return model.predictHead(
+    'aria-live',
+    {
+      role: input.role ?? (input.politeness === 'assertive' ? 'alert' : 'status'),
+      primaryText: input.text,
+      secondaryText: input.politeness,
+      context: { politeness: input.politeness, interactive: false },
+    },
+    { failThreshold: options?.failThreshold, reviewThreshold: options?.reviewThreshold },
+  ).outcome
 }
 
 /** Audit all accessible names in an HTML string. */

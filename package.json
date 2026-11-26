@@ -52,7 +52,7 @@
       "types": "./dist/axe.d.mts",
       "import": "./dist/axe.mjs"
     },
-    "./weights/meta.json": "./weights/meta.json"
+    "./weights/meta_v4.json": "./weights/meta_v4.json"
   },
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
@@ -61,12 +61,14 @@
   },
   "files": [
     "dist",
-    "weights/meta.json",
-    "weights/model2vec_mlp_int8.bin"
+    "weights/gpu_a11y_v4_int8.bin",
+    "weights/meta_v4.json"
   ],
   "scripts": {
     "build": "obuild",
     "dev:prepare": "obuild --stub",
+    "eval": "node --experimental-strip-types eval/run-eval.ts",
+    "eval:sync": "node --experimental-strip-types eval/sync-external.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
