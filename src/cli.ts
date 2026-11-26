@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import type { DeepWeightDtype } from './deep-manifest.ts'
 import type { ElementAuditEntry, PageAuditReport, V4HeadName } from './types.ts'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
+import { downloadDeepModel } from './deep-manifest.ts'
 import { auditHtml } from './index.ts'
 
 export interface CliIo {
@@ -11,7 +13,7 @@ export interface CliIo {
 }
 
 interface ParsedArgs {
-  command: 'check' | 'help' | 'version'
+  command: 'check' | 'download-deep' | 'help' | 'version'
   targets: string[]
   json: boolean
   sarif: boolean
@@ -20,6 +22,9 @@ interface ParsedArgs {
   rulesOnly: boolean
   failThreshold?: number
   checks?: V4HeadName[]
+  dtype?: DeepWeightDtype | 'all'
+  dir?: string
+  baseUrl?: string
 }
 
 const VALID_CHECKS = new Set<V4HeadName>(['accname', 'aria-label', 'aria-description', 'aria-live'])
@@ -28,6 +33,7 @@ const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specia
 
 Usage:
   gpu-a11y check <file-or-dir...> [options]
+  gpu-a11y download-deep [--dtype q8|fp16|all] [--dir <path>] [--base-url <url>]
 
 Options:
   --json               Output machine-readable JSON report
@@ -37,6 +43,9 @@ Options:
   --checks <list>      Comma-separated checks: accname,aria-label,aria-description,aria-live
   --threshold <0..1>   Override ML fail threshold (defaults to per-check calibrated thresholds)
   --rules-only         Run deterministic Layer 1 rules without the ML model
+  --dtype <kind>       Weight dtype for download-deep: q8 (CPU/WASM), fp16 (WebGPU), or all
+  --dir <path>         Target cache directory for download-deep
+  --base-url <url>     Override mirror URL for download-deep
   -h, --help           Show help
   -v, --version        Show version
 `
@@ -51,10 +60,18 @@ function parseArgs(argv: string[]): ParsedArgs {
   let rulesOnly = false
   let failThreshold: number | undefined
   let checks: V4HeadName[] | undefined
+  let dtype: DeepWeightDtype | 'all' | undefined
+  let dir: string | undefined
+  let baseUrl: string | undefined
 
   const args = [...argv]
-  if (args[0] === 'check')
+  if (args[0] === 'check') {
     args.shift()
+  }
+  else if (args[0] === 'download-deep') {
+    command = 'download-deep'
+    args.shift()
+  }
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -90,12 +107,23 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === '--threshold' && args[i + 1]) {
       failThreshold = Number(args[++i])
     }
+    else if (arg === '--dtype' && args[i + 1]) {
+      const d = args[++i]
+      if (d === 'q8' || d === 'fp16' || d === 'all')
+        dtype = d
+    }
+    else if (arg === '--dir' && args[i + 1]) {
+      dir = args[++i]
+    }
+    else if (arg === '--base-url' && args[i + 1]) {
+      baseUrl = args[++i]
+    }
     else if (!arg.startsWith('-') || arg === '-') {
       targets.push(arg)
     }
   }
 
-  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks }
+  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks, dtype, dir, baseUrl }
 }
 
 function collectHtmlFiles(target: string): string[] {
@@ -172,6 +200,41 @@ function formatFinding(file: string, entry: ElementAuditEntry): string {
   return `  ${badge}  ${loc} (${entry.input.selector ?? roleLabel})\n        Spoken as: "${entry.input.accName}" (${roleLabel})\n        ${entry.outcome.defect} [${entry.outcome.source} ${pct}%]: ${entry.outcome.reason}`
 }
 
+/** Run the async `download-deep` CLI subcommand to pre-warm and SHA-256-verify Tier-2 ONNX weights. */
+export async function runDownloadDeepCli(argv: string[], io?: CliIo): Promise<number> {
+  const out: CliIo = io ?? {
+    stdout: line => process.stdout.write(`${line}\n`),
+    stderr: line => process.stderr.write(`${line}\n`),
+  }
+  const parsed = parseArgs(argv)
+  const res = await downloadDeepModel({
+    dtype: parsed.dtype ?? 'q8',
+    dir: parsed.dir,
+    baseUrl: parsed.baseUrl,
+    onProgress: (ev) => {
+      if (!parsed.json)
+        out.stdout(`  [${ev.status}] ${ev.file}${ev.bytes ? ` (${(ev.bytes / (1024 * 1024)).toFixed(2)} MB)` : ''}`)
+    },
+  })
+  if (res._tag === 'Err') {
+    const e = res.error
+    const msg = e._tag === 'HashMismatchError'
+      ? `SHA-256 mismatch for ${e.file}: expected ${e.expected}, got ${e.actual}`
+      : e._tag === 'NetworkError'
+        ? `Failed to fetch ${e.url}: ${e.message}`
+        : e._tag === 'CacheIoError'
+          ? `Cache I/O error at ${e.path}: ${e.message}`
+          : `Missing files in ${e.dir}: ${e.missing.join(', ')}`
+    out.stderr(`gpu-a11y download-deep: ${msg}`)
+    return 1
+  }
+  if (parsed.json)
+    out.stdout(JSON.stringify(res.value, null, 2))
+  else
+    out.stdout(`gpu-a11y: verified ${res.value.files.length} files in ${res.value.dir} (${res.value.downloaded} downloaded, ${res.value.cached} cached)`)
+  return 0
+}
+
 /** Run the gpu-a11y CLI programmatically (returns process exit code). */
 export function runCli(argv: string[], io?: CliIo): number {
   const out: CliIo = io ?? {
@@ -181,6 +244,10 @@ export function runCli(argv: string[], io?: CliIo): number {
   }
 
   const parsed = parseArgs(argv)
+  if (parsed.command === 'download-deep') {
+    out.stderr('gpu-a11y: download-deep is asynchronous; invoke the CLI binary or runDownloadDeepCli()')
+    return 1
+  }
   if (parsed.command === 'help' || (parsed.command === 'check' && parsed.targets.length === 0)) {
     out.stdout(HELP_TEXT.trimEnd())
     return parsed.command === 'help' ? 0 : 1
@@ -265,5 +332,17 @@ const isDirectExec = typeof process !== 'undefined'
   && process.argv[1]
   && (process.argv[1].endsWith('cli.mjs') || process.argv[1].endsWith('cli.ts'))
 
-if (isDirectExec)
-  process.exitCode = runCli(process.argv.slice(2))
+if (isDirectExec) {
+  const cliArgs = process.argv.slice(2)
+  if (cliArgs[0] === 'download-deep') {
+    runDownloadDeepCli(cliArgs).then((code) => {
+      process.exitCode = code
+    }).catch((err) => {
+      process.stderr.write(`gpu-a11y download-deep: ${err instanceof Error ? err.message : String(err)}\n`)
+      process.exitCode = 1
+    })
+  }
+  else {
+    process.exitCode = runCli(cliArgs)
+  }
+}

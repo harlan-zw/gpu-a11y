@@ -1,8 +1,13 @@
 import type { CdpAxNode } from '../../src/chrome.ts'
+import type { DeepModelManifest } from '../../src/deep-manifest.ts'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Linter } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import * as vueParser from 'vue-eslint-parser'
 import { extractFromAxTreeNodes } from '../../src/chrome.ts'
+import { downloadDeepModel, resolveDeepModelLocation, sha256Bytes, verifyDeepModelDir } from '../../src/deep-manifest.ts'
 import { createDeepAuditor, serializeAccNameForDeep } from '../../src/deep.ts'
 import eslintPlugin from '../../src/eslint.ts'
 import {
@@ -11,6 +16,7 @@ import {
   auditAriaLabel,
   auditAriaLive,
   auditHtml,
+  auditPageTitle,
   extractAllFromHtml,
 } from '../../src/index.ts'
 
@@ -54,6 +60,28 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(auditAccName({ role: 'img', accName: '94251e110d24a4c2b6e6ce76e7203374' }).status).toBe('fail')
     expect(auditAccName({ role: 'button', accName: 'Continue' }).status).toBe('pass')
     expect(auditAccName({ role: 'button', accName: 'Details' }).status).toBe('pass')
+
+    // Open-web v7 regression fixes (37.8k real-web audit):
+    // 1. Non-Latin scripts must NEVER trigger symbols-only
+    expect(auditAccName({ role: 'link', accName: '中文' }).status).toBe('pass')
+    expect(auditAccName({ role: 'link', accName: 'عربي' }).status).toBe('pass')
+    expect(auditAccName({ role: 'link', accName: 'עברית' }).status).toBe('pass')
+    expect(auditAccName({ role: 'link', accName: 'বাংলা' }).status).toBe('pass')
+    // 2. Social metric badges expanded into accessible count pass WCAG 2.5.3 while 1 -> 1a still fails
+    expect(auditAccName({ role: 'button', accName: '32588 Likes. Like', context: { visibleLabel: '32.5K' } }).status).toBe('pass')
+    // 3. E-commerce product button with "Ms." abbreviation passes verbose-button
+    expect(auditAccName({ role: 'button', accName: 'Add to cart - tonies Ms. Rachel Toniebox 2 Starter Set - Cloud Pink Edition for Kids' }).status).toBe('pass')
+    // 4. Redundant "An image of ..." & template leaks on images fail; JS docs <a>null</a> passes
+    expect(auditAccName({ role: 'img', accName: 'An image of a house' }).status).toBe('fail')
+    expect(auditAccName({ role: 'img', accName: 'undefined logo' }).status).toBe('fail')
+    expect(auditAccName({ role: 'img', accName: '[object Object]' }).status).toBe('fail')
+    expect(auditAccName({ role: 'img', accName: 'short description' }).status).toBe('fail')
+    expect(auditAccName({ role: 'link', accName: 'null' }).status).toBe('pass')
+    // 5. Polite aria-live toasts never trigger assertive-abuse; Wikipedia footnote aria-labels pass
+    expect(auditAriaLive({ text: 'Link copied', politeness: 'polite', role: 'status' }).status).toBe('pass')
+    expect(auditAriaLive({ text: 'Image 1 out of 1.', politeness: 'polite', role: 'status' }).status).toBe('pass')
+    expect(auditAriaLabel({ role: 'link', ariaLabel: 'Footnote 8' }).status).toBe('pass')
+    expect(auditAriaLabel({ role: 'button', ariaLabel: 'Save to favorites' }).status).toBe('pass')
   })
 
   it('extracts and audits all 4 checks plus table headers from HTML via auditHtml', () => {
@@ -241,5 +269,116 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(seenPrompts.some(p => p.includes('[NAME] Workshop'))).toBe(true)
     expect(seenPrompts.some(p => p.includes('[NAME] IMG_9999.jpg'))).toBe(false)
     expect(report.failed).toBe(3)
+  })
+
+  it('extracts fieldset legend, heading section body, input visibleLabel, and audits WCAG 2.4.2 page titles', () => {
+    expect(auditPageTitle('').status).toBe('fail')
+    expect(auditPageTitle('Vite + Vue + TS').status).toBe('fail')
+    expect(auditPageTitle('http://www.example.com').status).toBe('fail')
+    expect(auditPageTitle('index.html').status).toBe('fail')
+    expect(auditPageTitle('Hello world').status).toBe('fail')
+    expect(auditPageTitle('Billing settings - Acme').status).toBe('pass')
+
+    const html = `
+      <html lang="en">
+        <head><title>Untitled</title></head>
+        <body>
+          <h2>Opening hours</h2>
+          <p>We are open 10:00 to 18:00 daily.</p>
+          <fieldset>
+            <legend>Billing address</legend>
+            <label for="street">Street address</label>
+            <input id="street" type="text" aria-label="Shipping postal code">
+          </fieldset>
+        </body>
+      </html>
+    `
+    const batch = extractAllFromHtml(html)
+    expect(batch.pageTitle).toBe('Untitled')
+    const heading = batch.accNames.find(n => n.role === 'heading')
+    expect(heading?.context.adjacentVisibleTextNoSelf).toContain('We are open 10:00 to 18:00 daily.')
+    const input = batch.accNames.find(n => n.role === 'input')
+    expect(input?.context.fieldsetLegend).toBe('Billing address')
+    expect(input?.context.visibleLabel).toBe('Street address')
+    expect(serializeAccNameForDeep(input!)).toContain('[LEGEND] Billing address')
+
+    const rep = auditHtml(html)
+    const rules = new Set(rep.findings.map(f => f.outcome._tag === 'Flag' ? f.outcome.ruleId : ''))
+    expect(rules.has('gpu-a11y/page-title-generic')).toBe(true)
+    expect(rules.has('gpu-a11y/label-in-name')).toBe(true)
+  })
+
+  it('downloads, caches, and SHA-256 verifies pinned deep model manifests with typed errors on corruption', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'gpu-a11y-manifest-'))
+    try {
+      const payloads: Record<string, Uint8Array> = {
+        'config.json': new TextEncoder().encode('{"model_type":"bert"}'),
+        'onnx/model_quantized.onnx': new TextEncoder().encode('fake-q8-onnx-bytes'),
+        'onnx/model_fp16.onnx': new TextEncoder().encode('fake-fp16-onnx-bytes'),
+      }
+      const manifest: DeepModelManifest = {
+        id: 'test/accname-deep',
+        revision: 'v7-test',
+        defaultBaseUrl: 'https://models.example.test/v7-test',
+        failThreshold: 0.85,
+        reviewThreshold: 0.65,
+        files: [
+          { path: 'config.json', sha256: sha256Bytes(payloads['config.json']), bytes: payloads['config.json'].byteLength, group: 'common' },
+          { path: 'onnx/model_quantized.onnx', sha256: sha256Bytes(payloads['onnx/model_quantized.onnx']), bytes: payloads['onnx/model_quantized.onnx'].byteLength, group: 'q8' },
+          { path: 'onnx/model_fp16.onnx', sha256: sha256Bytes(payloads['onnx/model_fp16.onnx']), bytes: payloads['onnx/model_fp16.onnx'].byteLength, group: 'fp16' },
+        ],
+      }
+
+      let fetchCalls = 0
+      const mockFetch = (async (input: string | URL | Request) => {
+        fetchCalls++
+        const url = String(input)
+        const rel = url.replace('https://models.example.test/v7-test/', '')
+        const data = payloads[rel]
+        if (!data)
+          return new Response('Not found', { status: 404, statusText: 'Not Found' })
+        return new Response(Buffer.from(data), { status: 200 })
+      }) as typeof fetch
+
+      const first = await downloadDeepModel({ dtype: 'q8', dir: tmp, manifest, fetchImpl: mockFetch })
+      expect(first._tag).toBe('Ok')
+      if (first._tag === 'Ok') {
+        expect(first.value.downloaded).toBe(2)
+        expect(first.value.cached).toBe(0)
+      }
+      expect(fetchCalls).toBe(2)
+
+      // Second call hits verified local cache without network calls
+      const second = await downloadDeepModel({ dtype: 'q8', dir: tmp, manifest, fetchImpl: mockFetch })
+      expect(second._tag).toBe('Ok')
+      if (second._tag === 'Ok') {
+        expect(second.value.downloaded).toBe(0)
+        expect(second.value.cached).toBe(2)
+      }
+      expect(fetchCalls).toBe(2)
+
+      // Resolution finds verified local cache cleanly
+      const resolved = await resolveDeepModelLocation({ dtype: 'q8', cacheDir: tmp, manifest })
+      expect(resolved._tag).toBe('Ok')
+      if (resolved._tag === 'Ok')
+        expect(resolved.value).toBe(tmp)
+
+      // Corrupting a cached file triggers typed HashMismatchError (never silent fallback)
+      writeFileSync(join(tmp, 'onnx/model_quantized.onnx'), 'tampered-bytes')
+      const badVerify = verifyDeepModelDir(tmp, 'q8', manifest)
+      expect(badVerify._tag).toBe('Err')
+      if (badVerify._tag === 'Err')
+        expect(badVerify.error._tag).toBe('HashMismatchError')
+
+      // Tampered server payload is rejected BEFORE writing to disk
+      const badFetch = (async () => new Response('corrupted', { status: 200 })) as typeof fetch
+      const badDl = await downloadDeepModel({ dtype: 'fp16', dir: tmp, manifest, fetchImpl: badFetch })
+      expect(badDl._tag).toBe('Err')
+      if (badDl._tag === 'Err')
+        expect(badDl.error._tag).toBe('HashMismatchError')
+    }
+    finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

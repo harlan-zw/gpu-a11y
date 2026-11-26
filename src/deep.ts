@@ -14,7 +14,15 @@ import { auditExtractedBatch, summarizeReport } from './auditor.ts'
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelRules, auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
+import { auditPageTitle } from './checks/page-title.ts'
 import { extractFromChromeCdp } from './chrome.ts'
+import {
+  DEEP_ACCNAME_MANIFEST,
+  downloadDeepModel,
+  getDefaultDeepCacheDir,
+  resolveDeepModelLocation,
+  verifyDeepModelDir,
+} from './deep-manifest.ts'
 import { extractAllFromHtml } from './html.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
@@ -36,8 +44,14 @@ export interface DeepAuditorOptions {
   ariaLabelModel?: string
   /** Preferred execution device for `@huggingface/transformers` (`'webgpu'` | `'wasm'` | `'cpu'` | `'auto'`). */
   device?: 'webgpu' | 'wasm' | 'cpu' | 'auto'
-  /** ONNX weight dtype (`'q4'` | `'q8'` | `'fp16'` | `'fp32'`). */
+  /** ONNX weight dtype (`'q4'` | `'q8'` | `'fp16'` | `'fp32'`). Defaults to `'fp16'` on `'webgpu'` and `'q8'` on CPU/WASM. */
   dtype?: 'q4' | 'q8' | 'fp16' | 'fp32'
+  /** Automatically download & SHA-256-verify pinned deep weights into `~/.cache/gpu-a11y/<rev>/` when not cached. */
+  autoDownload?: boolean
+  /** Override base URL when `autoDownload` fetches pinned deep weights. */
+  baseUrl?: string
+  /** Override cache directory when resolving or downloading pinned deep weights. */
+  cacheDir?: string
   /** Calibrated fail threshold for `accname-deep` (default `0.50`, tuned for <= 2.5% FPR). */
   failThreshold?: number
   /** Review threshold for `accname-deep` (default `0.35`). */
@@ -76,6 +90,8 @@ export function serializeAccNameForDeep(raw: AccNameInput): string {
     parts.push(`[VISIBLE] ${normalizeText(s.context.visibleLabel)}`)
   if (s.context.tableHeaders)
     parts.push(`[TBL] ${normalizeText(s.context.tableHeaders)}`)
+  if (s.context.fieldsetLegend)
+    parts.push(`[LEGEND] ${normalizeText(s.context.fieldsetLegend)}`)
   const ctxText = normalizeText(s.context.enclosingText || s.context.adjacentVisibleTextNoSelf || '')
   if (ctxText)
     parts.push(`[CTX] ${ctxText.slice(0, 220)}`)
@@ -167,7 +183,7 @@ function resolveDevice(pref: DeepAuditorOptions['device']): 'webgpu' | 'wasm' | 
  */
 export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promise<DeepAuditor> {
   const device = resolveDevice(options.device)
-  const dtype = options.dtype ?? 'q8'
+  const dtype = options.dtype ?? (device === 'webgpu' ? 'fp16' : 'q8')
   const defaultFailThreshold = options.failThreshold ?? 0.50
   const defaultReviewThreshold = options.reviewThreshold ?? 0.35
 
@@ -176,8 +192,28 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
     return loaded._tag === 'Ok' ? loaded.value : undefined
   })()
 
-  const envModelPath = typeof process !== 'undefined' ? process.env?.GPU_A11Y_MODEL_PATH : undefined
-  const resolvedAccNameModel = options.modelPath ?? options.accNameModel ?? envModelPath
+  let resolvedAccNameModel: string | undefined
+  if (!options.accNameScorer) {
+    const loc = await resolveDeepModelLocation({
+      modelPath: options.modelPath,
+      accNameModel: options.accNameModel,
+      dtype: dtype === 'fp16' ? 'fp16' : 'q8',
+      autoDownload: options.autoDownload,
+      cacheDir: options.cacheDir,
+      baseUrl: options.baseUrl,
+    })
+    if (loc._tag === 'Err') {
+      const e = loc.error
+      if (e._tag === 'HashMismatchError')
+        throw new Error(`gpu-a11y/deep SHA-256 mismatch for ${e.file}: expected ${e.expected}, got ${e.actual}`)
+      if (e._tag === 'NetworkError')
+        throw new Error(`gpu-a11y/deep failed to download ${e.url}: ${e.message}`)
+      if (e._tag === 'CacheIoError')
+        throw new Error(`gpu-a11y/deep cache I/O error at ${e.path}: ${e.message}`)
+      throw new Error(`gpu-a11y/deep missing model files in ${e.dir}: ${e.missing.join(', ')}`)
+    }
+    resolvedAccNameModel = loc.value
+  }
   const accNameScorer: DeepTextScorer | undefined = options.accNameScorer
     ?? (resolvedAccNameModel ? await createTransformersTextScorer(resolvedAccNameModel, device, dtype) : undefined)
 
@@ -195,8 +231,19 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
 
     const entries: ElementAuditEntry[] = []
 
-    // 1. Head 0 (`accname`): Layer 1 rules first, then cascade unresolved nodes to `accname-deep` (or `lite` fallback).
+    // 1. Head 0 (`accname`): WCAG 2.4.2 `<title>` + Layer 1 rules first, then cascade unresolved nodes to `accname-deep` (or `lite` fallback).
     if (enabled.has('accname')) {
+      if (batch.pageTitle !== undefined) {
+        entries.push({
+          head: 'accname',
+          input: normalizeAccNameInput({
+            role: 'heading',
+            accName: batch.pageTitle,
+            selector: 'title',
+          }),
+          outcome: auditPageTitle(batch.pageTitle),
+        })
+      }
       const normalized = batch.accNames.map(normalizeAccNameInput)
       const pendingIdx: number[] = []
       const pendingPrompts: string[] = []
@@ -401,3 +448,18 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
 }
 
 export { auditExtractedBatch }
+export {
+  DEEP_ACCNAME_MANIFEST,
+  downloadDeepModel,
+  getDefaultDeepCacheDir,
+  resolveDeepModelLocation,
+  verifyDeepModelDir,
+}
+export type {
+  DeepManifestError,
+  DeepManifestFile,
+  DeepModelManifest,
+  DeepWeightDtype,
+  DownloadDeepOptions,
+  DownloadDeepSuccess,
+} from './deep-manifest.ts'

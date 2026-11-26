@@ -29,6 +29,7 @@ export {
   auditAriaLabelWithModel,
   auditAriaLiveRules,
   auditAriaLiveWithModel,
+  auditPageTitle,
 } from './checks/index.ts'
 export { extractFromDocument } from './dom.ts'
 export type { DomElementLike, DomRootLike } from './dom.ts'

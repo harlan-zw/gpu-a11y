@@ -26,6 +26,9 @@ const MODEL_DIR = modelIdx !== -1 && process.argv[modelIdx + 1]
 const thIdx = process.argv.indexOf('--threshold')
 const EXPLICIT_TH = thIdx !== -1 && process.argv[thIdx + 1] ? Number(process.argv[thIdx + 1]) : undefined
 
+const dtypeIdx = process.argv.indexOf('--dtype')
+const EXPLICIT_DTYPE = (dtypeIdx !== -1 && process.argv[dtypeIdx + 1] ? process.argv[dtypeIdx + 1] : 'q8') as 'q8' | 'fp16' | 'fp32'
+
 interface EvalRow {
   id: string
   suite: string
@@ -115,12 +118,12 @@ async function main(): Promise<void> {
   const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {}
   const failThreshold = EXPLICIT_TH ?? meta.failThreshold ?? 0.70
 
-  console.log(`\nLoading Tier-2 ONNX accname-deep from ${MODEL_DIR} (failThreshold=${failThreshold})...`)
+  console.log(`\nLoading Tier-2 ONNX accname-deep from ${MODEL_DIR} (dtype=${EXPLICIT_DTYPE}, failThreshold=${failThreshold})...`)
   const tLoad = performance.now()
   const deep = await createDeepAuditor({
     accNameModel: MODEL_DIR,
     device: 'cpu',
-    dtype: 'q8',
+    dtype: EXPLICIT_DTYPE,
     failThreshold,
     reviewThreshold: Math.max(0.25, failThreshold - 0.15),
     checks: ['accname'],

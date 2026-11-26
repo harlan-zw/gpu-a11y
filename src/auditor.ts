@@ -12,6 +12,7 @@ import type {
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
+import { auditPageTitle } from './checks/page-title.ts'
 import { auditRules, normalizeAccNameInput } from './rules.ts'
 
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
@@ -150,6 +151,17 @@ export function auditExtractedBatch(
   const entries: ElementAuditEntry[] = []
 
   if (enabled.has('accname')) {
+    if (batch.pageTitle !== undefined) {
+      entries.push({
+        head: 'accname',
+        input: normalizeAccNameInput({
+          role: 'heading',
+          accName: batch.pageTitle,
+          selector: 'title',
+        }),
+        outcome: auditPageTitle(batch.pageTitle),
+      })
+    }
     for (const item of batch.accNames) {
       const normalized = normalizeAccNameInput(item)
       entries.push({

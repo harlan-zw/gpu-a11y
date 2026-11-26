@@ -321,9 +321,60 @@ function findTableHeaders(node: HtmlNode): string | undefined {
   return headers.length > 0 ? headers.join(' | ') : undefined
 }
 
+function findFieldsetLegend(node: HtmlNode): string | undefined {
+  let cur = node.parent
+  while (cur && cur.tag !== '#root') {
+    if (cur.tag === 'fieldset') {
+      const legend = cur.children.find((c): c is HtmlNode => typeof c !== 'string' && c.tag === 'legend')
+      if (legend) {
+        const txt = collectVisibleText(legend)
+        if (txt)
+          return txt
+      }
+    }
+    cur = cur.parent
+  }
+  return undefined
+}
+
+function findHeadingSectionBody(node: HtmlNode): string {
+  const parent = node.parent
+  if (!parent)
+    return ''
+  const siblings = parent.children.filter((c): c is HtmlNode => typeof c !== 'string')
+  const idx = siblings.indexOf(node)
+  if (idx === -1)
+    return ''
+  const parts: string[] = []
+  for (let i = idx + 1; i < siblings.length && parts.length < 3; i++) {
+    const sib = siblings[i]
+    if (HEADING_TAG_RE.test(sib.tag) || sib.attrs.role === 'heading')
+      break
+    const txt = collectVisibleText(sib)
+    if (txt)
+      parts.push(txt)
+  }
+  return normalizeText(parts.join(' ')).slice(0, 260)
+}
+
+function findPageTitle(root: HtmlNode): string | undefined {
+  const stack: HtmlNode[] = [root]
+  while (stack.length > 0) {
+    const cur = stack.shift()!
+    if (cur.tag === 'title')
+      return normalizeText(collectVisibleText(cur))
+    for (const child of cur.children) {
+      if (typeof child !== 'string')
+        stack.push(child)
+    }
+  }
+  return undefined
+}
+
 /** Extract all 4 specialist check targets (`accname`, `aria-label`, `aria-description`, `aria-live`) from an HTML string. */
 export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   const root = parseHtml(html)
+  const pageTitle = findPageTitle(root)
   const labelsByFor = new Map<string, string>()
   const textById = new Map<string, string>()
 
@@ -408,13 +459,25 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           const labelFor = node.attrs.id ? labelsByFor.get(node.attrs.id) : undefined
           const wrappingLabel = node.parent?.tag === 'label' ? collectVisibleText(node.parent, node) : undefined
           const buttonVal = (node.attrs.type === 'submit' || node.attrs.type === 'button') ? node.attrs.value : undefined
-          accName = normalizeText(node.attrs['aria-label'] ?? labelFor ?? wrappingLabel ?? buttonVal ?? node.attrs.placeholder ?? node.attrs.title ?? '')
+          const visibleLbl = normalizeText(labelFor ?? wrappingLabel ?? buttonVal ?? '')
+          const ariaLabel = normalizeText(node.attrs['aria-label'] ?? '')
+          if (ariaLabel) {
+            accName = ariaLabel
+            if (visibleLbl)
+              visibleLabel = visibleLbl
+          }
+          else {
+            accName = normalizeText(visibleLbl || node.attrs.placeholder || node.attrs.title || '')
+          }
         }
 
         if (role && accName) {
           const container = findContextContainer(node)
           let adjacent = ''
-          if (container) {
+          if (role === 'heading') {
+            adjacent = findHeadingSectionBody(node)
+          }
+          if (!adjacent && container) {
             if (container.tag === 'figure') {
               const caption = container.children.find(
                 (c): c is HtmlNode => typeof c !== 'string' && c.tag === 'figcaption',
@@ -425,6 +488,12 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               adjacent = collectVisibleText(container, node)
             }
           }
+
+          const fieldsetLegend = role === 'input' ? findFieldsetLegend(node) : undefined
+          const rawEnclosing = container ? collectVisibleText(container) : undefined
+          const enclosingText = fieldsetLegend
+            ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
+            : rawEnclosing
 
           accNames.push({
             role,
@@ -439,7 +508,8 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               visibleLabel,
               isDownload,
               tableHeaders: findTableHeaders(node),
-              enclosingText: container ? collectVisibleText(container) : undefined,
+              fieldsetLegend,
+              enclosingText,
               lang: findNearestLang(node),
             },
           })
@@ -534,7 +604,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
     }
   }
 
-  return { accNames, ariaLabels, ariaDescriptions, ariaLives }
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle }
 }
 
 /** Extract accessible-name inputs and surrounding DOM context from an HTML string. */
