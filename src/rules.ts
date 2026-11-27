@@ -126,6 +126,112 @@ const COMPATIBLE_INPUT_SLOTS = new Set([
   'age:date',
 ])
 
+type SiteLinkSlot = 'privacy' | 'terms' | 'pricing' | 'login'
+type SocialLinkSlot = 'github' | 'linkedin' | 'twitter' | 'youtube' | 'instagram' | 'facebook' | 'discord' | 'tiktok'
+
+const HREF_REDIRECT_OR_SHARE_RE = /sharer|intent\/|share\?|oauth|redirect|return_to=|next=|callback|url=/i
+const HREF_PRIVACY_RE = /(?:^|\/)(?:privacy(?:-?policy)?|data-privacy)(?:\/|$|\.)/i
+const HREF_TERMS_RE = /(?:^|\/)(?:terms(?:-of-(?:service|use)|-and-conditions)?|tos|eula)(?:\/|$|\.)/i
+const HREF_PRICING_RE = /(?:^|\/)pricing(?:\/|$|\.)/i
+const HREF_LOGIN_RE = /(?:^|\/)(?:login|log-in|signin|sign-in)(?:\/|$|\.)/i
+
+const LINK_TEXT_PRIVACY_RE = /^(?:privacy|privacy\s+policy|your\s+privacy|data\s+privacy)$/
+const LINK_TEXT_TERMS_RE = /^(?:terms|terms\s+of\s+(?:service|use)|terms\s+(?:and|&)\s+conditions|user\s+agreement)$/
+const LINK_TEXT_PRICING_RE = /^(?:pricing|plans?\s+(?:and|&)\s+pricing|view\s+pricing)$/
+const LINK_TEXT_LOGIN_RE = /^(?:log\s*in|sign\s*in|member\s+login|account\s+login)$/
+
+const SOCIAL_HOST_PATTERNS: ReadonlyArray<readonly [SocialLinkSlot, RegExp]> = [
+  ['github', /^(?:www\.)?github\.com$/i],
+  ['linkedin', /^(?:www\.)?linkedin\.com$/i],
+  ['twitter', /^(?:www\.|mobile\.)?(?:twitter\.com|x\.com)$/i],
+  ['youtube', /^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)$/i],
+  ['instagram', /^(?:www\.)?instagram\.com$/i],
+  ['facebook', /^(?:www\.|m\.)?facebook\.com$/i],
+  ['discord', /^(?:www\.)?(?:discord\.gg|discord\.com)$/i],
+  ['tiktok', /^(?:www\.)?tiktok\.com$/i],
+]
+
+const SOCIAL_TEXT_PATTERNS: ReadonlyArray<readonly [SocialLinkSlot, RegExp]> = [
+  ['github', /\bgithub\b/i],
+  ['linkedin', /\blinkedin\b/i],
+  ['twitter', /\b(?:twitter|x\.com)\b/i],
+  ['youtube', /\byoutube\b/i],
+  ['instagram', /\binstagram\b/i],
+  ['facebook', /\bfacebook\b/i],
+  ['discord', /\bdiscord\b/i],
+  ['tiktok', /\btiktok\b/i],
+]
+
+const HREF_QUERY_HASH_RE = /[?#]/
+
+function inferSiteHrefSlot(href: string): SiteLinkSlot | undefined {
+  let path = href.trim()
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    try {
+      path = new URL(path).pathname
+    }
+    catch {
+      return undefined
+    }
+  }
+  else {
+    path = path.split(HREF_QUERY_HASH_RE)[0] ?? ''
+  }
+  if (HREF_PRIVACY_RE.test(path))
+    return 'privacy'
+  if (HREF_TERMS_RE.test(path))
+    return 'terms'
+  if (HREF_PRICING_RE.test(path))
+    return 'pricing'
+  if (HREF_LOGIN_RE.test(path))
+    return 'login'
+  return undefined
+}
+
+function inferSiteTextSlot(lower: string): SiteLinkSlot | undefined {
+  if (LINK_TEXT_PRIVACY_RE.test(lower))
+    return 'privacy'
+  if (LINK_TEXT_TERMS_RE.test(lower))
+    return 'terms'
+  if (LINK_TEXT_PRICING_RE.test(lower))
+    return 'pricing'
+  if (LINK_TEXT_LOGIN_RE.test(lower))
+    return 'login'
+  return undefined
+}
+
+function inferSocialHrefSlot(href: string): SocialLinkSlot | undefined {
+  if (!href.startsWith('http://') && !href.startsWith('https://'))
+    return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(href)
+  }
+  catch {
+    return undefined
+  }
+  // Never treat legal/auth subpages hosted on social domains as profile links.
+  if (HREF_PRIVACY_RE.test(parsed.pathname) || HREF_TERMS_RE.test(parsed.pathname) || HREF_LOGIN_RE.test(parsed.pathname))
+    return undefined
+  for (const [slot, re] of SOCIAL_HOST_PATTERNS) {
+    if (re.test(parsed.hostname))
+      return slot
+  }
+  return undefined
+}
+
+function inferSocialTextSlot(name: string): SocialLinkSlot | undefined {
+  let matched: SocialLinkSlot | undefined
+  for (const [slot, re] of SOCIAL_TEXT_PATTERNS) {
+    if (re.test(name)) {
+      if (matched)
+        return undefined
+      matched = slot
+    }
+  }
+  return matched
+}
+
 const GENERIC_ALT = new Set([
   'image',
   'img',
@@ -341,6 +447,19 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     // Flag repeated short labels on links pointing to distinct URLs, or on uncontextualized buttons.
     if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
+
+    // Flag unambiguous destination contradictions on short links (e.g. href="/privacy-policy" labeled "Terms of Service").
+    if (sample.role === 'link' && sample.context.urlHint && wordCount <= 5 && !HREF_REDIRECT_OR_SHARE_RE.test(sample.context.urlHint)) {
+      const siteTextSlot = inferSiteTextSlot(lower)
+      const siteHrefSlot = siteTextSlot ? inferSiteHrefSlot(sample.context.urlHint) : undefined
+      if (siteTextSlot && siteHrefSlot && siteTextSlot !== siteHrefSlot)
+        return flag('ambiguous-in-context', 'gpu-a11y/link-href-contradiction', `Link text (${siteTextSlot}) contradicts destination URL (${siteHrefSlot})`)
+
+      const socialTextSlot = inferSocialTextSlot(name)
+      const socialHrefSlot = socialTextSlot ? inferSocialHrefSlot(sample.context.urlHint) : undefined
+      if (socialTextSlot && socialHrefSlot && socialTextSlot !== socialHrefSlot)
+        return flag('ambiguous-in-context', 'gpu-a11y/link-href-contradiction', `Link text (${socialTextSlot}) contradicts destination host (${socialHrefSlot})`)
+    }
 
     if (sample.role === 'button' && sample.context.duplicateCount >= 3 && wordCount <= 2 && !sample.context.enclosingText && !sample.context.tableHeaders && !adj)
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Repeated short button label lacks surrounding row or card context')

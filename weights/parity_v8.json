@@ -1,0 +1,538 @@
+[
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "Nyhavn",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/nyhavn",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.876296,
+      -1.637091,
+      -1.676993,
+      -1.429863,
+      -1.636286
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "nyhavn.jpeg",
+    "secondaryText": "Download",
+    "context": {
+      "adjacentVisibleTextNoSelf": "Download",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/nyhavn.jpeg",
+      "interactive": true,
+      "duplicateCount": 1,
+      "isDownload": true
+    },
+    "logits": [
+      3.852161,
+      -1.581514,
+      -1.70282,
+      -1.511275,
+      -1.679306
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "login",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/login",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.911548,
+      -1.627503,
+      -1.658621,
+      -1.479273,
+      -1.645244
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "pain",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/pain",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.82087,
+      -1.56096,
+      -1.63096,
+      -1.450494,
+      -1.665529
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "Nyhavn",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/nyhavn.jpeg",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.877099,
+      -1.637591,
+      -1.677989,
+      -1.430346,
+      -1.636399
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "Nyhavn",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/nyhavn.jpeg",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.877099,
+      -1.637591,
+      -1.677989,
+      -1.430346,
+      -1.636399
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "Paris",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/paris",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.837322,
+      -1.588634,
+      -1.646151,
+      -1.492548,
+      -1.644114
+    ]
+  },
+  {
+    "head": "accname",
+    "role": "img",
+    "primaryText": "94251e110d24a4c2b6e6ce76e7203374",
+    "secondaryText": "",
+    "context": {
+      "adjacentVisibleTextNoSelf": "",
+      "urlHint": "/test-assets/image-filename-as-accessible-name-9eb3f6/94251e110d24a4c2b6e6ce76e7203374",
+      "interactive": false,
+      "duplicateCount": 1,
+      "isDownload": false
+    },
+    "logits": [
+      3.89961,
+      -1.621492,
+      -1.67598,
+      -1.44059,
+      -1.630308
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Main navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.763457,
+      2.681479,
+      -0.991467,
+      -1.605462
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Documentation Navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.219942,
+      2.718024,
+      -1.526587,
+      -1.564671
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Learn SEO Navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -0.603307,
+      2.320828,
+      -1.682188,
+      -1.476813
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Footer navigation menu",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -0.946296,
+      2.375219,
+      -1.362703,
+      -1.58144
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Primary site nav",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      0.612974,
+      0.938852,
+      -0.783129,
+      -1.662368
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Mobile navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.556628,
+      2.636897,
+      -1.231291,
+      -1.355472
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Account navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.436022,
+      2.928791,
+      -1.73457,
+      -1.592568
+    ]
+  },
+  {
+    "head": "aria-label",
+    "role": "nav",
+    "primaryText": "Breadcrumb navigation",
+    "secondaryText": "",
+    "context": {
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.412714,
+      2.899144,
+      -1.642339,
+      -1.598777
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Enter your email address",
+    "secondaryText": "Email address",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -0.922426,
+      1.543862,
+      -0.831717
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Type your password here",
+    "secondaryText": "Password",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.084435,
+      2.005527,
+      -1.347883
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Provide your first name",
+    "secondaryText": "First name",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.520928,
+      2.172486,
+      -1.217134
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Enter your last name",
+    "secondaryText": "Last name",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.443629,
+      2.208913,
+      -1.344476
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Your company name goes here",
+    "secondaryText": "Company name",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.46659,
+      1.802931,
+      -0.854863
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Input your phone number",
+    "secondaryText": "Phone number",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.478138,
+      2.484014,
+      -1.749033
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Enter the website URL",
+    "secondaryText": "Website URL",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.558085,
+      2.514939,
+      -1.68775
+    ]
+  },
+  {
+    "head": "aria-description",
+    "role": "input",
+    "primaryText": "Please enter your billing ZIP code",
+    "secondaryText": "Billing ZIP code",
+    "context": {
+      "interactive": true,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.484924,
+      2.474706,
+      -1.588539
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Invite sent to alex@acme.com",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.350465,
+      2.322535,
+      -1.837799
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Copied to clipboard",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.656183,
+      2.564838,
+      -1.696034
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Link copied to clipboard",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.697863,
+      2.503608,
+      -1.683604
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Draft saved automatically",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.733026,
+      1.781137,
+      -0.898243
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Showing 24 results",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -2.041243,
+      2.596486,
+      -1.57214
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "3 items loaded",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.956072,
+      1.504905,
+      -0.559905
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Settings saved successfully",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -0.858341,
+      2.18736,
+      -1.749327
+    ]
+  },
+  {
+    "head": "aria-live",
+    "role": "alert",
+    "primaryText": "Welcome back, Jordan!",
+    "secondaryText": "assertive",
+    "context": {
+      "politeness": "assertive",
+      "interactive": false,
+      "duplicateCount": 1
+    },
+    "logits": [
+      -1.728174,
+      2.567572,
+      -1.574234
+    ]
+  }
+]

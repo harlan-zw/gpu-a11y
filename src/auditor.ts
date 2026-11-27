@@ -12,6 +12,7 @@ import type {
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
+import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
 import { auditRules, normalizeAccNameInput } from './rules.ts'
 
@@ -160,6 +161,18 @@ export function auditExtractedBatch(
           selector: 'title',
         }),
         outcome: auditPageTitle(batch.pageTitle),
+      })
+    }
+    if (batch.pageLang !== undefined && batch.bodyProse !== undefined && batch.bodyProse.length >= 45) {
+      entries.push({
+        head: 'accname',
+        input: normalizeAccNameInput({
+          role: 'heading',
+          accName: batch.pageLang,
+          selector: 'html',
+          context: { lang: batch.pageLang },
+        }),
+        outcome: auditPageLang(batch.pageLang, batch.bodyProse),
       })
     }
     for (const item of batch.accNames) {

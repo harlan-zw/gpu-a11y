@@ -1,10 +1,10 @@
 import type { AriaLiveInput, AuditOptions, AuditOutcome, SemanticModel } from '../types.ts'
 import { normalizeText } from '../rules.ts'
 
-/** Default calibrated fail/review thresholds for the v4 `aria-live` lite specialist (89.6% recall @ 0% FPR on holdout). */
+/** Default calibrated fail/review thresholds for the `aria-live` lite specialist. */
 export const ARIA_LIVE_LITE_THRESHOLDS = {
-  failThreshold: 0.30,
-  reviewThreshold: 0.22,
+  failThreshold: 0.72,
+  reviewThreshold: 0.58,
 } as const
 
 /** Terse single-word or bare-verb status updates that make no sense without visual context (WCAG 4.1.3). */
@@ -121,25 +121,26 @@ export function auditAriaLiveWithModel(
     },
   ).outcome
 
-  // Guard: polite live regions cannot commit assertive-abuse, and genuine error/outage notices are valid assertive alerts.
-  if (outcome._tag === 'Flag' && outcome.defect === 'assertive-abuse') {
-    if (input.politeness !== 'assertive') {
-      return {
-        _tag: 'Pass',
-        status: 'pass',
-        defect: 'ok',
-        confidence: 0.9,
-        reason: 'Polite live region does not interrupt screen-reader output',
-      }
+  // Guard: genuine multi-word error/outage/expiry notices are valid alerts (never assertive-abuse or context-free-status).
+  const wordCount = normalizeText(input.text).split(WS_SPLIT_RE).length
+  if (outcome._tag === 'Flag' && input.politeness === 'assertive' && wordCount >= 2 && LEGITIMATE_ALERT_RE.test(input.text)) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.9,
+      reason: 'Assertive live region reports a genuine error, outage, or expiry alert',
     }
-    if (LEGITIMATE_ALERT_RE.test(input.text)) {
-      return {
-        _tag: 'Pass',
-        status: 'pass',
-        defect: 'ok',
-        confidence: 0.9,
-        reason: 'Assertive live region reports a genuine error, outage, or expiry alert',
-      }
+  }
+
+  // Guard: polite live regions cannot commit assertive-abuse.
+  if (outcome._tag === 'Flag' && outcome.defect === 'assertive-abuse' && input.politeness !== 'assertive') {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.9,
+      reason: 'Polite live region does not interrupt screen-reader output',
     }
   }
 
@@ -148,8 +149,8 @@ export function auditAriaLiveWithModel(
     outcome._tag === 'Flag'
     && outcome.defect === 'context-free-status'
     && input.politeness === 'polite'
-    && outcome.confidence < 0.85
-    && normalizeText(input.text).split(WS_SPLIT_RE).length >= 2
+    && outcome.confidence < 0.92
+    && wordCount >= 2
   ) {
     return {
       _tag: 'Pass',

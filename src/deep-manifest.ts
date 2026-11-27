@@ -35,18 +35,17 @@ export type DeepManifestError
  * carry pinned SHA-256 digests so corrupted or tampered weights fail fast with a typed error.
  */
 export const DEEP_ACCNAME_MANIFEST: DeepModelManifest = {
-  id: 'gpu-a11y/accname-deep-v7',
-  revision: 'v7.0.0',
-  defaultBaseUrl: 'https://huggingface.co/harlan-zw/gpu-a11y-accname-deep/resolve/v7.0.0',
+  id: 'gpu-a11y/accname-deep-v8',
+  revision: 'v8.0.0',
+  defaultBaseUrl: 'https://huggingface.co/harlan-zw/gpu-a11y-accname-deep/resolve/v8.0.0',
   failThreshold: 0.85,
   reviewThreshold: 0.70,
   files: [
     { path: 'config.json', sha256: '88a806079683501d1bd7fc694cbffa92714871819c02db10c65c43531e4f25f5', bytes: 1093, group: 'common' },
     { path: 'tokenizer.json', sha256: '1df3266d8f29dd3afdf73a9ee31322104ff93f8575a6bae998be07284b792e89', bytes: 711649, group: 'common' },
     { path: 'tokenizer_config.json', sha256: '649e41f8cf1cb1b67acc193795ccaef07bcaa3c4e0fc7d286ba8255fab79cffa', bytes: 443, group: 'common' },
-    { path: 'gpu_a11y_meta.json', sha256: 'ca39146b9b55117f89cc2e9266deabb1c921c9469e5cc437ef091b8b81f84adc', bytes: 3986, group: 'common' },
-    { path: 'onnx/model_quantized.onnx', sha256: '4e76d1b3400a75e8d5d3e413dfb29d82716b650a543658425b06c1ef1133693b', bytes: 69665788, group: 'q8' },
-    { path: 'onnx/model_fp16.onnx', sha256: '03dfede7389f04586a4852c1bd2246ae1ba9cad8c3b2c0ad3a99cde17f48621c', bytes: 67058423, group: 'fp16' },
+    { path: 'onnx/model_quantized.onnx', sha256: 'b6cee61bfb7b80d2032a2cbed9e5c1e763b19c146a4ab8ac601ff9ef40517c52', bytes: 69665787, group: 'q8' },
+    { path: 'onnx/model_fp16.onnx', sha256: 'e67ac0b604336ad59912fec65730687dcfb279fd78182ade5872665670de9701', bytes: 67058423, group: 'fp16' },
   ],
 }
 

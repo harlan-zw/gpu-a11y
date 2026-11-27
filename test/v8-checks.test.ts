@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import { auditPageLang, detectProseLanguage, normalizePrimaryLang } from '../src/checks/page-lang.ts'
+import { extractFromAxTreeNodes } from '../src/chrome.ts'
+import { serializeAccNameForDeep } from '../src/deep.ts'
+import { extractV8RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
+import { extractAllFromHtml } from '../src/html.ts'
+import { auditHtml, auditRules } from '../src/index.ts'
+
+describe('v8 WCAG 3.1.1 page-lang mismatch check', () => {
+  const EN_PROSE = 'Welcome to our documentation portal. This guide explains how to configure your project, manage your account settings, and deploy your application with confidence across multiple environments.'
+  const FR_PROSE = 'Bienvenue sur notre portail de documentation. Ce guide explique comment configurer votre projet, gérer les paramètres de votre compte et déployer votre application avec confiance dans tous les environnements.'
+  const ES_PROSE = 'Bienvenido a nuestro portal de documentación. Esta guía explica cómo configurar su proyecto, administrar la configuración de su cuenta y desplegar su aplicación con confianza para todos los usuarios.'
+  const DE_PROSE = 'Willkommen auf unserem Dokumentationsportal. Diese Anleitung erklärt, wie Sie Ihr Projekt konfigurieren, Ihre Kontoeinstellungen verwalten und Ihre Anwendung für alle Benutzer bereitstellen können.'
+  const JA_PROSE = 'ドキュメントポータルへようこそ。このガイドでは、プロジェクトの設定方法、アカウント設定の管理方法、および複数の環境にわたってアプリケーションを安全にデプロイする手順を詳しく説明します。'
+  const AR_PROSE = 'مرحبًا بكم في بوابة التوثيق الخاصة بنا. يشرح هذا الدليل كيفية إعداد مشروعك وإدارة إعدادات حسابك ونشر تطبيقك بثقة عبر بيئات متعددة بسهولة وأمان.'
+
+  it('normalizes BCP-47 language subtags', () => {
+    expect(normalizePrimaryLang('en-US')).toBe('en')
+    expect(normalizePrimaryLang('zh_Hans_CN')).toBe('zh')
+    expect(normalizePrimaryLang(undefined)).toBe('')
+  })
+
+  it('detects Latin and non-Latin languages accurately', () => {
+    expect(detectProseLanguage(EN_PROSE)?.lang).toBe('en')
+    expect(detectProseLanguage(FR_PROSE)?.lang).toBe('fr')
+    expect(detectProseLanguage(ES_PROSE)?.lang).toBe('es')
+    expect(detectProseLanguage(DE_PROSE)?.lang).toBe('de')
+    expect(detectProseLanguage(JA_PROSE)?.lang).toBe('ja')
+    expect(detectProseLanguage(AR_PROSE)?.lang).toBe('ar')
+  })
+
+  it('passes matching language or short snippets without false positives', () => {
+    expect(auditPageLang('en-US', EN_PROSE)._tag).toBe('Pass')
+    expect(auditPageLang('fr-FR', FR_PROSE)._tag).toBe('Pass')
+    expect(auditPageLang('ja', JA_PROSE)._tag).toBe('Pass')
+    expect(auditPageLang('en', 'Bienvenue')._tag).toBe('Pass')
+    expect(auditPageLang(undefined, FR_PROSE)._tag).toBe('Pass')
+  })
+
+  it('flags clear <html lang> vs body prose mismatches in auditHtml', () => {
+    const html = `<!doctype html><html lang="en"><head><title>Guide utilisateur</title></head><body><main><p>${FR_PROSE}</p></main></body></html>`
+    const report = auditHtml(html, { mode: 'rules' })
+    const langFinding = report.findings.find(f => f.outcome._tag === 'Flag' && f.outcome.ruleId === 'gpu-a11y/page-lang-mismatch')
+    expect(langFinding).toBeDefined()
+    expect(langFinding?.outcome.status).toBe('fail')
+
+    const matchingHtml = `<!doctype html><html lang="fr"><head><title>Guide utilisateur</title></head><body><main><p>${FR_PROSE}</p></main></body></html>`
+    const cleanReport = auditHtml(matchingHtml, { mode: 'rules' })
+    expect(cleanReport.findings.some(f => f.outcome._tag === 'Flag' && f.outcome.ruleId === 'gpu-a11y/page-lang-mismatch')).toBe(false)
+  })
+})
+
+describe('v8 WCAG 3.3.1/3.3.3 [aria-invalid="true"] inline form error extraction', () => {
+  it('extracts adjacent inline error text for aria-invalid inputs without aria-describedby', () => {
+    const html = `
+      <form>
+        <label for="email">Work email</label>
+        <input id="email" type="email" aria-invalid="true">
+        <span class="field-error">Invalid input</span>
+      </form>
+    `
+    const batch = extractAllFromHtml(html)
+    expect(batch.ariaDescriptions).toHaveLength(1)
+    expect(batch.ariaDescriptions[0]).toMatchObject({
+      fieldLabel: 'Work email',
+      description: 'Invalid input',
+    })
+  })
+
+  it('extracts adjacent alert error for invalid AXTree inputs in Chrome CDP', () => {
+    const batch = extractFromAxTreeNodes([
+      { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Checkout' }, childIds: ['2'] },
+      { nodeId: '2', role: { value: 'generic' }, childIds: ['3', '4'] },
+      {
+        nodeId: '3',
+        parentId: '2',
+        role: { value: 'textbox' },
+        name: { value: 'Card number' },
+        properties: [{ name: 'invalid', value: { value: 'true' } }],
+      },
+      {
+        nodeId: '4',
+        parentId: '2',
+        role: { value: 'alert' },
+        name: { value: 'Error' },
+      },
+    ])
+    expect(batch.ariaDescriptions).toHaveLength(1)
+    expect(batch.ariaDescriptions[0]).toMatchObject({
+      fieldLabel: 'Card number',
+      description: 'Error',
+    })
+  })
+})
+
+describe('v8 safe <a> href-slug vs link-text contradiction rule', () => {
+  it('flags unambiguous legal/auth and social host contradictions', () => {
+    const res1 = auditRules({ role: 'link', accName: 'Terms of Service', context: { urlHint: '/privacy-policy' } })
+    expect(res1._tag).toBe('Flag')
+    if (res1._tag === 'Flag')
+      expect(res1.ruleId).toBe('gpu-a11y/link-href-contradiction')
+
+    const res2 = auditRules({ role: 'link', accName: 'LinkedIn', context: { urlHint: 'https://twitter.com/acme' } })
+    expect(res2._tag).toBe('Flag')
+    if (res2._tag === 'Flag')
+      expect(res2.ruleId).toBe('gpu-a11y/link-href-contradiction')
+
+    const res3 = auditRules({ role: 'link', accName: 'Sign in', context: { urlHint: 'https://example.com/pricing' } })
+    expect(res3._tag).toBe('Flag')
+  })
+
+  it('passes matching destinations, opaque IDs, share intents, and social legal subpages', () => {
+    expect(auditRules({ role: 'link', accName: 'Privacy Policy', context: { urlHint: '/privacy-policy' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Privacy Policy', context: { urlHint: 'https://github.com/acme/repo/blob/main/privacy' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Share on LinkedIn', context: { urlHint: 'https://twitter.com/intent/tweet?url=https://linkedin.com' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Terms of Service', context: { urlHint: '/doc/84a9f0c2' } })._tag).toBe('Pass')
+  })
+})
+
+describe('v8 deep serializer & v8-lite feature helpers', () => {
+  it('omits [URL] on button elements in serializeAccNameForDeep', () => {
+    const btnPrompt = serializeAccNameForDeep({
+      role: 'button',
+      accName: 'Close',
+      context: { urlHint: 'https://example.com/modal', interactive: true },
+    })
+    expect(btnPrompt).not.toContain('[URL]')
+
+    const linkPrompt = serializeAccNameForDeep({
+      role: 'link',
+      accName: 'Pricing',
+      context: { urlHint: '/pricing', interactive: true },
+    })
+    expect(linkPrompt).toContain('[URL] /pricing')
+  })
+
+  it('extracts 32 v8 rule features and clean URL tokens', () => {
+    expect(tokenizeUrlV8('https://cdn.example.com/assets/hero-pricing-2026.png')).toEqual(['example', 'hero', 'pricing', '2026'])
+    const rf = extractV8RuleFeatures({
+      role: 'input',
+      primaryText: 'Billing ZIP code',
+      context: { fieldsetLegend: 'Billing address', tableHeaders: 'Column A', urlHint: 'zip' },
+    })
+    expect(rf.length).toBe(32)
+    expect(rf[28]).toBe(1) // hasLegend
+    expect(rf[29]).toBeCloseTo(1 / 3, 5) // legendOverlap ("billing" in 3 primary tokens)
+    expect(rf[30]).toBe(1) // hasTableHeaders
+    expect(rf[31]).toBe(0) // isImgWithUrl
+  })
+})

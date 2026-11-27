@@ -102,7 +102,7 @@ function serializeForDeep(raw) {
   if (s.context.fieldsetLegend) parts.push('[LEGEND] ' + normalizeText(s.context.fieldsetLegend))
   const ctxText = normalizeText(s.context.enclosingText || s.context.adjacentVisibleTextNoSelf || '')
   if (ctxText) parts.push('[CTX] ' + ctxText.slice(0, 220))
-  if (s.context.urlHint) parts.push('[URL] ' + normalizeText(s.context.urlHint).slice(0, 120))
+  if (s.context.urlHint && s.role !== 'button') parts.push('[URL] ' + normalizeText(s.context.urlHint).slice(0, 120))
   if (s.context.duplicateCount > 1) parts.push('[DUP] ' + s.context.duplicateCount)
   if (s.context.isDownload) parts.push('[DOWNLOAD] 1')
   if (s.context.lang) parts.push('[LANG] ' + s.context.lang)

@@ -3,7 +3,7 @@
   "type": "module",
   "version": "0.0.0",
   "packageManager": "pnpm@10.32.1",
-  "description": "Local semantic accessibility auditor. 441 KB int8 model, ~1 ms on CPU by default, optional WebGPU.",
+  "description": "Local semantic accessibility auditor. 1.4 MB gzipped int8 ColBERT model, ~5 ms / 50 elements on CPU, optional WebGPU.",
   "author": {
     "name": "Harlan Wilton",
     "email": "harlan@harlanzw.com",
@@ -60,7 +60,7 @@
       "types": "./dist/axe.d.mts",
       "import": "./dist/axe.mjs"
     },
-    "./weights/meta_v4.json": "./weights/meta_v4.json"
+    "./weights/meta_v8.json": "./weights/meta_v8.json"
   },
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
@@ -69,8 +69,8 @@
   },
   "files": [
     "dist",
-    "weights/gpu_a11y_v4_int8.bin",
-    "weights/meta_v4.json"
+    "weights/gpu_a11y_v8_int8.bin",
+    "weights/meta_v8.json"
   ],
   "scripts": {
     "build": "obuild",

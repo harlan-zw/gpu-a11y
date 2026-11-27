@@ -33,6 +33,7 @@ export {
   auditBatchAsync,
   auditBatchWithModel,
   auditExtractedBatch,
+  auditPageLang,
   auditPageTitle,
   auditRules,
   auditWithModel,
@@ -41,6 +42,7 @@ export {
   createWebGpuAuditor,
   createWebGpuModel,
   decodeModelWeights,
+  detectProseLanguage,
   extractAllFromHtml,
   extractCharHashes,
   extractFromDocument,
@@ -53,13 +55,14 @@ export {
   logitsToPrediction,
   MLP_WGSL_SHADER,
   normalizeAccNameInput,
+  normalizePrimaryLang,
   normalizeText,
   sha256Hex,
   summarizeReport,
   tokenizeWords,
   writeV4FeatureVectors,
 } from './browser.ts'
-export type { BrowserAuditor, DecodedHeadWeights, DecodedWeights, DomElementLike, DomRootLike, WebGpuAuditor } from './browser.ts'
+export type { BrowserAuditor, DecodedHeadWeights, DecodedWeights, DetectedLanguage, DomElementLike, DomRootLike, SupportedPageLang, WebGpuAuditor } from './browser.ts'
 export { loadDefaultModelSync, loadModelFromDir } from './node-loader.ts'
 export type * from './types.ts'
 

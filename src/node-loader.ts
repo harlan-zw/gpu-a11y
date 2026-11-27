@@ -7,35 +7,42 @@ import { createCpuModel } from './model-cpu.ts'
 
 let cachedDefaultModel: Result<SemanticModel, ModelLoadError> | undefined
 
+function resolveWeightFiles(dir: string): { metaFile: string, binFile: string } {
+  if (existsSync(join(dir, 'meta_v8.json')) && existsSync(join(dir, 'gpu_a11y_v8_int8.bin')))
+    return { metaFile: 'meta_v8.json', binFile: 'gpu_a11y_v8_int8.bin' }
+  return { metaFile: 'meta_v4.json', binFile: 'gpu_a11y_v4_int8.bin' }
+}
+
 function getDefaultWeightsDir(): string {
   let dir = dirname(fileURLToPath(import.meta.url))
   for (let i = 0; i < 4; i++) {
     const candidate = join(dir, 'weights')
-    if (existsSync(join(candidate, 'meta_v4.json')))
+    if (existsSync(join(candidate, 'meta_v8.json')) || existsSync(join(candidate, 'meta_v4.json')))
       return candidate
     dir = dirname(dir)
   }
   return fileURLToPath(new URL('../weights/', import.meta.url))
 }
 
-/** Load the bundled v4 4-head FiLM-ResMLP int8 model synchronously from disk (cached after first load). */
+/** Load the bundled 4-head FiLM-ResMLP int8 model synchronously from disk (cached after first load). */
 export function loadDefaultModelSync(thresholds?: ModelThresholds): Result<SemanticModel, ModelLoadError> {
   if (!thresholds && cachedDefaultModel)
     return cachedDefaultModel
 
   const dir = getDefaultWeightsDir()
+  const { metaFile, binFile } = resolveWeightFiles(dir)
   let metaText: string
   let rawBytes: Uint8Array
   try {
-    metaText = readFileSync(join(dir, 'meta_v4.json'), 'utf8')
-    rawBytes = new Uint8Array(readFileSync(join(dir, 'gpu_a11y_v4_int8.bin')))
+    metaText = readFileSync(join(dir, metaFile), 'utf8')
+    rawBytes = new Uint8Array(readFileSync(join(dir, binFile)))
   }
   catch (err) {
     return {
       _tag: 'Err',
       error: {
         code: 'IoError',
-        message: `Could not read bundled v4 weights from ${dir}: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Could not read bundled weights from ${dir}: ${err instanceof Error ? err.message : String(err)}`,
       },
     }
   }
@@ -47,17 +54,18 @@ export function loadDefaultModelSync(thresholds?: ModelThresholds): Result<Seman
   return result
 }
 
-/** Load v4 model weights from a custom local directory. */
+/** Load model weights (v8 or v4) from a custom local directory. */
 export async function loadModelFromDir(
   weightsDir: string,
   thresholds?: ModelThresholds,
 ): Promise<Result<SemanticModel, ModelLoadError>> {
+  const { metaFile, binFile } = resolveWeightFiles(weightsDir)
   let metaText: string
   let rawBytes: Uint8Array
   try {
     const [m, b] = await Promise.all([
-      readFile(join(weightsDir, 'meta_v4.json'), 'utf8'),
-      readFile(join(weightsDir, 'gpu_a11y_v4_int8.bin')),
+      readFile(join(weightsDir, metaFile), 'utf8'),
+      readFile(join(weightsDir, binFile)),
     ])
     metaText = m
     rawBytes = new Uint8Array(b)
@@ -67,7 +75,7 @@ export async function loadModelFromDir(
       _tag: 'Err',
       error: {
         code: 'IoError',
-        message: `Could not read v4 weights from ${weightsDir}: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Could not read weights from ${weightsDir}: ${err instanceof Error ? err.message : String(err)}`,
       },
     }
   }

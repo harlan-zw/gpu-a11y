@@ -15,7 +15,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { auditAccName, auditHtml, auditPageTitle } from '../src/index.ts'
+import { auditAccName, auditHtml, auditPageLang, auditPageTitle } from '../src/index.ts'
 
 const oodArgIdx = process.argv.indexOf('--ood-dir')
 const OOD_DIR = oodArgIdx !== -1 && process.argv[oodArgIdx + 1]
@@ -340,6 +340,64 @@ function runGovUkZeroFpr(): OodCheck[] {
   return out
 }
 
+function runWcagPageLangOod(): OodCheck[] {
+  // WCAG 3.1.1 Language of Page mismatch & zero-FP controls (ACT rule bf051a / real multilingual prose)
+  const cases: Array<{ id: string, lang: string | undefined, prose: string, expectedFail: boolean }> = [
+    {
+      id: 'lang:en-matches-en',
+      lang: 'en-US',
+      prose: 'Accessibility ensures that websites and web applications are usable by people with disabilities across screen readers, keyboard navigation, and voice input tools.',
+      expectedFail: false,
+    },
+    {
+      id: 'lang:fr-declared-en',
+      lang: 'en',
+      prose: 'Cette documentation présente les principes essentiels pour rendre vos applications accessibles à tous les utilisateurs avec des lecteurs d écran et la navigation au clavier.',
+      expectedFail: true,
+    },
+    {
+      id: 'lang:es-declared-en',
+      lang: 'en-GB',
+      prose: 'Esta guía explica cómo configurar el proyecto, administrar las cuentas de usuario y publicar su sitio web con buenas prácticas de accesibilidad para todas las personas.',
+      expectedFail: true,
+    },
+    {
+      id: 'lang:de-matches-de',
+      lang: 'de-DE',
+      prose: 'Diese Anleitung erklärt, wie Sie Ihr Projekt einrichten, Ihre Kontoeinstellungen verwalten und Ihre Webanwendung für alle Benutzer zugänglich bereitstellen können.',
+      expectedFail: false,
+    },
+    {
+      id: 'lang:ja-declared-en',
+      lang: 'en',
+      prose: 'このガイドでは、プロジェクトの設定方法やアカウント管理、すべてのユーザーに向けたアクセシビリティ対応の手順について詳しく説明します。',
+      expectedFail: true,
+    },
+    {
+      id: 'lang:ja-matches-ja',
+      lang: 'ja-JP',
+      prose: 'このガイドでは、プロジェクトの設定方法やアカウント管理、すべてのユーザーに向けたアクセシビリティ対応の手順について詳しく説明します。',
+      expectedFail: false,
+    },
+    {
+      id: 'lang:short-ui-safe',
+      lang: 'en',
+      prose: 'Accueil Connexion Panier',
+      expectedFail: false,
+    },
+  ]
+  return cases.map((c) => {
+    const res = auditPageLang(c.lang, c.prose)
+    return {
+      suite: 'wcag:page-lang-3.1.1',
+      id: c.id,
+      expectedFail: c.expectedFail,
+      actualFail: res.status === 'fail',
+      detail: res._tag === 'Flag' ? res.ruleId : 'pass',
+    }
+  })
+}
+
 function main(): void {
   const all = [
     ...runAlfaSiaR14(),
@@ -347,6 +405,7 @@ function main(): void {
     ...runIbmEqualAccess(),
     ...runAlphagovAudit(),
     ...runGovUkZeroFpr(),
+    ...runWcagPageLangOod(),
   ]
 
   const bySuite = new Map<string, OodCheck[]>()

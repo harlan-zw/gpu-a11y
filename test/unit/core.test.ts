@@ -18,39 +18,41 @@ const WEIGHTS_DIR = resolve(import.meta.dirname, '../../weights')
 
 interface ParityCase {
   head: V4HeadName
-  sample: HeadSample
+  role: string
+  primaryText: string
+  secondaryText?: string
+  context?: HeadSample['context']
   logits: number[]
-  probs: number[]
-  failProb: number
 }
 
-describe('gpu-a11y v4 multi-head core & int8 parity', () => {
-  it('matches PyTorch int8-dequantized fixtures within 1e-3 across all 48 cases (4 heads)', () => {
+describe('gpu-a11y v8 multi-head ColBERT core & int8 parity', () => {
+  it('matches PyTorch int8-dequantized fixtures within 1e-4 across all 32 cases (4 heads)', () => {
     const loaded = loadDefaultModelSync()
     expect(loaded._tag).toBe('Ok')
     if (loaded._tag !== 'Ok')
       return
 
-    const fixtures = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'parity_v4.json'), 'utf8')) as ParityCase[]
-    expect(fixtures.length).toBe(48)
+    const fixtures = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'parity_v8.json'), 'utf8')) as ParityCase[]
+    expect(fixtures.length).toBe(32)
 
     let maxLogitDiff = 0
-    let maxProbDiff = 0
     for (const row of fixtures) {
-      const pred = loaded.value.predictHead(row.head, row.sample)
-      for (let i = 0; i < row.logits.length; i++) {
+      const pred = loaded.value.predictHead(row.head, {
+        role: row.role,
+        primaryText: row.primaryText,
+        secondaryText: row.secondaryText,
+        context: row.context,
+      })
+      for (let i = 0; i < row.logits.length; i++)
         maxLogitDiff = Math.max(maxLogitDiff, Math.abs(pred.logits[i] - row.logits[i]))
-        maxProbDiff = Math.max(maxProbDiff, Math.abs(pred.probs[i] - row.probs[i]))
-      }
     }
 
-    expect(maxLogitDiff).toBeLessThan(1e-3)
-    expect(maxProbDiff).toBeLessThan(1e-3)
+    expect(maxLogitDiff).toBeLessThan(1e-4)
   })
 
-  it('rejects tampered v4 weight bytes with ChecksumMismatch', () => {
-    const meta = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'meta_v4.json'), 'utf8')) as ModelMeta
-    const raw = new Uint8Array(readFileSync(resolve(WEIGHTS_DIR, 'gpu_a11y_v4_int8.bin')))
+  it('rejects tampered v8 weight bytes with ChecksumMismatch', () => {
+    const meta = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'meta_v8.json'), 'utf8')) as ModelMeta
+    const raw = new Uint8Array(readFileSync(resolve(WEIGHTS_DIR, 'gpu_a11y_v8_int8.bin')))
     expect(sha256Hex(raw)).toBe(meta.sha256)
 
     const corrupted = raw.slice()
@@ -135,8 +137,8 @@ describe('gpu-a11y v4 multi-head core & int8 parity', () => {
 
   it('reports WebGpuUnavailable cleanly when navigator.gpu is absent', async () => {
     expect(isWebGpuSupported()).toBe(false)
-    const meta = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'meta_v4.json'), 'utf8')) as ModelMeta
-    const raw = new Uint8Array(readFileSync(resolve(WEIGHTS_DIR, 'gpu_a11y_v4_int8.bin')))
+    const meta = JSON.parse(readFileSync(resolve(WEIGHTS_DIR, 'meta_v8.json'), 'utf8')) as ModelMeta
+    const raw = new Uint8Array(readFileSync(resolve(WEIGHTS_DIR, 'gpu_a11y_v8_int8.bin')))
     const res = await createWebGpuModel(meta, raw)
     expect(res._tag).toBe('Err')
     if (res._tag === 'Err')
