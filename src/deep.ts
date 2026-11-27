@@ -14,6 +14,7 @@ import { auditExtractedBatch, summarizeReport } from './auditor.ts'
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelRules, auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
+import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
 import { extractFromChromeCdp } from './chrome.ts'
 import {
@@ -95,7 +96,7 @@ export function serializeAccNameForDeep(raw: AccNameInput): string {
   const ctxText = normalizeText(s.context.enclosingText || s.context.adjacentVisibleTextNoSelf || '')
   if (ctxText)
     parts.push(`[CTX] ${ctxText.slice(0, 220)}`)
-  if (s.context.urlHint)
+  if (s.context.urlHint && s.role !== 'button')
     parts.push(`[URL] ${normalizeText(s.context.urlHint).slice(0, 120)}`)
   if (s.context.duplicateCount > 1)
     parts.push(`[DUP] ${s.context.duplicateCount}`)
@@ -242,6 +243,18 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
             selector: 'title',
           }),
           outcome: auditPageTitle(batch.pageTitle),
+        })
+      }
+      if (batch.pageLang !== undefined && batch.bodyProse !== undefined && batch.bodyProse.length >= 45) {
+        entries.push({
+          head: 'accname',
+          input: normalizeAccNameInput({
+            role: 'heading',
+            accName: batch.pageLang,
+            selector: 'html',
+            context: { lang: batch.pageLang },
+          }),
+          outcome: auditPageLang(batch.pageLang, batch.bodyProse),
         })
       }
       const normalized = batch.accNames.map(normalizeAccNameInput)

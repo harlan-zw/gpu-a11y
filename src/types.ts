@@ -125,7 +125,7 @@ export interface HeadMeta {
 }
 
 export interface ModelMeta {
-  format: 'm2v-film-resmlp-int8-v4'
+  format: 'm2v-film-resmlp-int8-v4' | 'm2v-colbert-film-int8-v8'
   backbone: string
   sha256: string
   vocabSize: number
@@ -183,6 +183,10 @@ export interface ExtractedAuditBatch {
   ariaLives: AriaLiveInput[]
   /** Extracted `<title>` or Chrome `RootWebArea` document title when auditing a full document. */
   pageTitle?: string
+  /** Declared `<html lang="...">` primary language attribute when auditing a full document. */
+  pageLang?: string
+  /** Concatenated visible document body prose (up to 3000 chars) for WCAG 3.1.1 language mismatch checks. */
+  bodyProse?: string
 }
 
 export interface AuditOptions {

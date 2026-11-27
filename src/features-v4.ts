@@ -20,6 +20,8 @@ export interface V4SampleInput {
     visibleLabel?: string
     isDownload?: boolean
     politeness?: string
+    fieldsetLegend?: string
+    tableHeaders?: string
   }
 }
 
@@ -211,4 +213,81 @@ export function extractV4Features(sample: V4SampleInput): Float32Array {
     isAssertive,
     hasRoleWord,
   ])
+}
+
+const URL_TOKEN_RE = /[a-z0-9]+/g
+const URL_STOPWORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'and',
+  'or',
+  'with',
+  'by',
+  'is',
+  'are',
+  'http',
+  'https',
+  'www',
+  'com',
+  'org',
+  'net',
+  'html',
+  'htm',
+  'php',
+  'png',
+  'jpg',
+  'jpeg',
+  'svg',
+  'webp',
+  'gif',
+  'assets',
+  'images',
+  'img',
+  'static',
+  'cdn',
+])
+
+/** Tokenize a URL/slug hint into meaningful lowercase tokens matching `training/v8/train_v8_lite_ablation.py`. */
+export function tokenizeUrlV8(url: string): string[] {
+  const matches = (url || '').toLowerCase().match(URL_TOKEN_RE)
+  if (!matches)
+    return []
+  return matches.filter(t => t.length >= 2 && !URL_STOPWORDS.has(t))
+}
+
+/** Exact 32 deterministic shared features matching `training/v8/train_v8_lite_ablation.py`. */
+export function extractV8RuleFeatures(sample: V4SampleInput): Float32Array {
+  const base28 = extractV4Features(sample)
+  const ctx = sample.context ?? {}
+  const legend = (ctx.fieldsetLegend || '').trim()
+  const tbl = (ctx.tableHeaders || '').trim()
+  const url = (ctx.urlHint || '').trim()
+  const role = (sample.role || 'img').toLowerCase()
+
+  const hasLegend = legend ? 1 : 0
+  const legToks = new Set(tokenizeWordsV4(legend))
+  const ptToks = new Set(tokenizeWordsV4(sample.primaryText || ''))
+  let inter = 0
+  for (const t of ptToks) {
+    if (legToks.has(t))
+      inter++
+  }
+  const legOverlap = (legToks.size > 0 && ptToks.size > 0) ? inter / ptToks.size : 0
+  const hasTbl = tbl ? 1 : 0
+  const isImgUrl = (role === 'img' && url.length >= 4) ? 1 : 0
+
+  const out = new Float32Array(32)
+  out.set(base28, 0)
+  out[28] = hasLegend
+  out[29] = legOverlap
+  out[30] = hasTbl
+  out[31] = isImgUrl
+  return out
 }

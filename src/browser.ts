@@ -29,8 +29,12 @@ export {
   auditAriaLabelWithModel,
   auditAriaLiveRules,
   auditAriaLiveWithModel,
+  auditPageLang,
   auditPageTitle,
+  detectProseLanguage,
+  normalizePrimaryLang,
 } from './checks/index.ts'
+export type { DetectedLanguage, SupportedPageLang } from './checks/index.ts'
 export { extractFromDocument } from './dom.ts'
 export type { DomElementLike, DomRootLike } from './dom.ts'
 export { extractCharHashes, extractRuleFeatures, fnv1a32, tokenizeWords } from './features.ts'
@@ -94,15 +98,15 @@ export function createWebGpuAuditor(model: AsyncSemanticModel, defaults?: Omit<A
 
 const TRAILING_SLASH_RE = /\/+$/
 
-/** Fetch meta.json and model2vec_mlp_int8.bin from a base URL in browsers or edge runtimes. */
+/** Fetch meta_v8.json and gpu_a11y_v8_int8.bin from a base URL in browsers or edge runtimes. */
 export async function loadWeightsFromUrl(
   baseUrl: string,
   fetcher: typeof fetch = globalThis.fetch,
 ): Promise<Result<{ meta: ModelMeta, rawBytes: Uint8Array }, ModelLoadError>> {
   const trimmed = baseUrl.replace(TRAILING_SLASH_RE, '')
   const [metaRes, binRes] = await Promise.all([
-    fetcher(`${trimmed}/meta_v4.json`),
-    fetcher(`${trimmed}/gpu_a11y_v4_int8.bin`),
+    fetcher(`${trimmed}/meta_v8.json`),
+    fetcher(`${trimmed}/gpu_a11y_v8_int8.bin`),
   ])
   if (!metaRes.ok || !binRes.ok) {
     return {

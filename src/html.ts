@@ -40,6 +40,8 @@ const NON_CONTENT_BLOCK_RE = /<(script|style|noscript|template)\b[^>]*>[\s\S]*?<
 const NON_NEWLINE_RE = /[^\n]/g
 const WS_SPLIT_RE = /\s+/
 const HEADING_TAG_RE = /^h[1-6]$/
+const PROSE_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'code', 'pre', 'svg', 'kbd', 'samp'])
+const INLINE_ERROR_HINT_RE = /(?:^|[-_\s])(?:error|invalid|err[-_]?msg|field[-_]?error|form[-_]?error|validation[-_]?error|helper[-_]?error)(?:$|[-_\s])/i
 
 const HTML_ENTITIES: Record<string, string> = {
   '&amp;': '&',
@@ -371,10 +373,96 @@ function findPageTitle(root: HtmlNode): string | undefined {
   return undefined
 }
 
+function findPageLang(root: HtmlNode): string | undefined {
+  const stack: HtmlNode[] = [root]
+  while (stack.length > 0) {
+    const cur = stack.shift()!
+    if (cur.tag === 'html')
+      return cur.attrs.lang ? cur.attrs.lang.trim() : undefined
+    for (const child of cur.children) {
+      if (typeof child !== 'string')
+        stack.push(child)
+    }
+  }
+  return undefined
+}
+
+function collectBodyProse(root: HtmlNode, maxChars = 3000): string | undefined {
+  let body: HtmlNode | undefined
+  const stack: HtmlNode[] = [root]
+  while (stack.length > 0) {
+    const cur = stack.shift()!
+    if (cur.tag === 'body') {
+      body = cur
+      break
+    }
+    for (const child of cur.children) {
+      if (typeof child !== 'string')
+        stack.push(child)
+    }
+  }
+  if (!body)
+    return undefined
+
+  const parts: string[] = []
+  let len = 0
+  function visit(n: HtmlNode): void {
+    if (len >= maxChars)
+      return
+    if ('hidden' in n.attrs || n.attrs['aria-hidden'] === 'true' || PROSE_SKIP_TAGS.has(n.tag))
+      return
+    for (const child of n.children) {
+      if (len >= maxChars)
+        break
+      if (typeof child === 'string') {
+        const t = normalizeText(child)
+        if (t) {
+          parts.push(t)
+          len += t.length + 1
+        }
+      }
+      else {
+        visit(child)
+      }
+    }
+  }
+  visit(body)
+  const text = normalizeText(parts.join(' ')).slice(0, maxChars)
+  return text || undefined
+}
+
+function findAdjacentInlineError(node: HtmlNode): string | undefined {
+  const parent = node.parent
+  if (!parent)
+    return undefined
+  const siblings = parent.children.filter((c): c is HtmlNode => typeof c !== 'string')
+  const idx = siblings.indexOf(node)
+  if (idx === -1)
+    return undefined
+  for (let i = idx + 1; i < Math.min(siblings.length, idx + 4); i++) {
+    const sib = siblings[i]
+    if (isHiddenNode(sib))
+      continue
+    if (sib.tag === 'input' || sib.tag === 'textarea' || sib.tag === 'select' || sib.tag === 'button')
+      break
+    const sibRole = (sib.attrs.role ?? '').toLowerCase()
+    const hasLive = Boolean(sib.attrs['aria-live']) || sibRole === 'alert'
+    const hintText = `${sib.attrs.class ?? ''} ${sib.attrs.id ?? ''}`
+    if (hasLive || INLINE_ERROR_HINT_RE.test(hintText)) {
+      const txt = collectVisibleText(sib)
+      if (txt)
+        return txt
+    }
+  }
+  return undefined
+}
+
 /** Extract all 4 specialist check targets (`accname`, `aria-label`, `aria-description`, `aria-live`) from an HTML string. */
 export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   const root = parseHtml(html)
   const pageTitle = findPageTitle(root)
+  const pageLang = findPageLang(root)
+  const bodyProse = collectBodyProse(root)
   const labelsByFor = new Map<string, string>()
   const textById = new Map<string, string>()
 
@@ -533,8 +621,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           }
         }
 
-        // Head 2 (`aria-description`): aria-describedby / aria-errormessage resolved against id targets.
+        // Head 2 (`aria-description`): aria-describedby / aria-errormessage resolved against id targets,
+        // plus WCAG 3.3.1/3.3.3 adjacent inline error text on `[aria-invalid="true"]` form controls.
         const descIdsRaw = [node.attrs['aria-describedby'] ?? '', node.attrs['aria-errormessage'] ?? ''].join(' ').trim()
+        let emittedDescription = false
         if (descIdsRaw) {
           const resolvedDesc = normalizeText(
             descIdsRaw
@@ -547,6 +637,19 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           if (resolvedDesc && fieldLabel) {
             ariaDescriptions.push({
               description: resolvedDesc,
+              fieldLabel,
+              selector,
+              line: node.line,
+            })
+            emittedDescription = true
+          }
+        }
+        if (!emittedDescription && role === 'input' && (node.attrs['aria-invalid'] ?? '').toLowerCase() === 'true') {
+          const fieldLabel = accName || normalizeText(node.attrs['aria-label'] ?? node.attrs.placeholder ?? '')
+          const inlineErr = findAdjacentInlineError(node)
+          if (inlineErr && fieldLabel && inlineErr.toLowerCase() !== fieldLabel.toLowerCase()) {
+            ariaDescriptions.push({
+              description: inlineErr,
               fieldLabel,
               selector,
               line: node.line,
@@ -604,7 +707,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
     }
   }
 
-  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle }
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 
 /** Extract accessible-name inputs and surrounding DOM context from an HTML string. */

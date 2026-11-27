@@ -373,6 +373,23 @@ export function extractFromAxTreeNodes(
   const pageLang = rootDoc?.backendDOMNodeId ? domAttrs.get(rootDoc.backendDOMNodeId)?.lang : undefined
   const pageTitle = rootDoc?.name?.value ? normalizeText(String(rootDoc.name.value)) : undefined
 
+  const proseParts: string[] = []
+  let proseLen = 0
+  for (const n of nodes) {
+    if (proseLen >= 3000)
+      break
+    if (n.ignored)
+      continue
+    if ((n.role?.value ?? '').toLowerCase() === 'statictext') {
+      const t = normalizeText(String(n.name?.value ?? ''))
+      if (t) {
+        proseParts.push(t)
+        proseLen += t.length + 1
+      }
+    }
+  }
+  const bodyProse = proseParts.length > 0 ? normalizeText(proseParts.join(' ')).slice(0, 3000) : undefined
+
   const accNames: NormalizedAccNameInput[] = []
   const ariaLabels: AriaLabelInput[] = []
   const ariaDescriptions: AriaDescriptionInput[] = []
@@ -442,7 +459,7 @@ export function extractFromAxTreeNodes(
       })
     }
 
-    // 3. Head 2 (`aria-description`)
+    // 3. Head 2 (`aria-description`): AX description or adjacent alert error for invalid form fields
     const description = normalizeText(String(node.description?.value ?? ''))
     if (description && accName && (mappedRole === 'input' || rawRole === 'button' || rawRole === 'link')) {
       ariaDescriptions.push({
@@ -450,6 +467,31 @@ export function extractFromAxTreeNodes(
         fieldLabel: accName,
         selector,
       })
+    }
+    else if (!description && mappedRole === 'input' && accName && (getAxProp(node, 'invalid') ?? '').toLowerCase() === 'true') {
+      const parent = node.parentId ? byId.get(node.parentId) : undefined
+      const sibIds = parent?.childIds ?? []
+      const idx = sibIds.indexOf(node.nodeId)
+      if (idx !== -1) {
+        for (let i = idx + 1; i < Math.min(sibIds.length, idx + 4); i++) {
+          const sib = byId.get(sibIds[i])
+          if (!sib || sib.ignored)
+            continue
+          const sibRole = (sib.role?.value ?? '').toLowerCase()
+          const sibLive = (getAxProp(sib, 'live') ?? '').toLowerCase()
+          if (sibRole === 'alert' || sibLive === 'polite' || sibLive === 'assertive') {
+            const errText = normalizeText(String(sib.name?.value ?? '')) || collectAxText(sib.nodeId, byId)
+            if (errText && errText.toLowerCase() !== accName.toLowerCase()) {
+              ariaDescriptions.push({
+                description: errText,
+                fieldLabel: accName,
+                selector,
+              })
+              break
+            }
+          }
+        }
+      }
     }
 
     // 4. Head 3 (`aria-live`)
@@ -491,7 +533,7 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle }
+  return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 
 /** Extract all 4 specialist check targets directly from Chrome's live CDP `Accessibility.getFullAXTree`. */
