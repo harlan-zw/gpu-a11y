@@ -48,6 +48,8 @@ const ROLE_ECHO_SUFFIX_RE: Record<string, RegExp> = {
   dialog: /\b(?:dialog|modal|popup)$/,
   alertdialog: /\b(?:dialog|modal|popup)$/,
 }
+const EMBEDDED_URL_RE = /\bhttps?:\/\/\S+|(?:%[0-9a-f]{2}){2,}/i
+const EMBEDDED_CODE_ID_RE = /\b[a-z]{2,}_\w+\b/i
 
 const SEARCH_LEAD_RE = /^(?:search|filter|find)\b/
 const EMAIL_VALUE_RE = /@|\bemail(?:\s+address)?\b/
@@ -160,6 +162,19 @@ export function auditAriaLabelRules(input: AriaLabelInput): AuditOutcome {
       confidence: 0.95,
       reason: 'aria-label redundantly repeats the element ARIA role',
       ruleId: 'gpu-a11y/aria-label-role-echo',
+      source: 'rule',
+    }
+  }
+
+  // 2b. Leaked raw URL or internal code identifier inside aria-label.
+  if (EMBEDDED_URL_RE.test(label) || EMBEDDED_CODE_ID_RE.test(label)) {
+    return {
+      _tag: 'Flag',
+      status: 'fail',
+      defect: 'meaningless-landmark-or-dialog',
+      confidence: 0.95,
+      reason: 'aria-label leaks a raw URL or internal code identifier',
+      ruleId: 'gpu-a11y/aria-label-code-leak',
       source: 'rule',
     }
   }

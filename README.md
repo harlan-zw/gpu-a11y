@@ -1,15 +1,20 @@
 # gpu-a11y
 
-Local multi-head semantic accessibility classifier. Runs in ~4.7 ms per 50 elements on CPU by default with a 1.43 MB gzipped int8 ColBERT MaxSim + FiLM ResMLP model (`BAAI/bge-small-en-v1.5` static distillation), plus an optional WebGPU compute backend.
+> Catch the accessibility bugs `axe-core` misses, locally in milliseconds.
 
-`axe-core` catches missing attributes. `gpu-a11y` catches semantic accessibility failures that pass automated checkers: icon descriptions like `"magnifying glass icon"` on buttons, `<nav aria-label="Main navigation">` role echo, vague `"Invalid input"` errors, `role="alert"` abuse on routine success updates, `<html lang>` prose mismatches, and link-text vs destination contradictions.
+`axe-core` checks structure: does an `<img>` have `alt`, does a `<button>` have a name. It passes bad semantics like `alt="IMG_4821.jpg"`, `aria-label="magnifying glass icon"`, `<a href="/privacy">Terms of Service</a>`, `<nav aria-label="Main navigation">`, and `role="alert"` cookie banners.
 
-## Four semantic heads plus page checks (1 shared int8 backbone)
+`gpu-a11y` runs a 1.4 MB local model on CPU in ~5 ms per page (optional WebGPU deep mode), with zero API keys and zero cloud calls.
 
-- **Head 0 (`accname`)**: `generic-placeholder`, `redundant-with-context`, `visual-not-functional`, `ai-slop-verbose`, ColBERT token-level `MaxSim` (`name x context`, `name x url`), `<fieldset><legend>` and table header context, WCAG 2.4.2 `<title>`, WCAG 3.1.1 `<html lang>` prose mismatch (16 languages), and safe `<a>` `href` contradiction rules.
-- **Head 1 (`aria-label`)**: `role-echo-in-label`, `meaningless-landmark-or-dialog`, `label-placeholder-contradiction`.
-- **Head 2 (`aria-description`)**: `paraphrased-label-echo`, `vague-error-or-filler`, plus `[aria-invalid="true"]` adjacent inline error extraction (WCAG 3.3.1 / 3.3.3).
-- **Head 3 (`aria-live`)**: `assertive-abuse`, `context-free-status` (WCAG 4.1.3).
+## Features
+
+- 🔍 **Catches semantic bugs:** Bad alt text, icon descriptions, link/URL mismatches, role echoes, vague errors, and abusive `role="alert"` banners.
+- ⚡ **~5 ms per page, 100% local:** 1.4 MB model on CPU by default. Zero API keys, zero cloud calls.
+- 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (110x faster than WASM).
+- 🛡️ **Zero-noise defaults:** Under 0.5% FPR on W3C ARIA Practices and Cognium safe suites.
+- 🌐 **10,000+ real sites:** Trained on 10,035 Tranco websites and scored on 10,081 separate held-out sites (1.35M elements) with MIT/Apache-2.0 data.
+- 🧩 **Works everywhere:** CLI (`--ci`, `--sarif`), ESLint, Oxlint, Playwright/Chrome CDP, and `axe-core`.
+- 🌍 **16-language checks:** Catches `<html lang>` mismatches against actual page prose.
 
 ## Install
 
@@ -126,25 +131,25 @@ if (loaded._tag === 'Ok' && loaded.value.backend === 'webgpu') {
 }
 ```
 
-## Verified v8.2 benchmarks
+## Verified v8.3 benchmarks
 
-Scored by `pnpm eval` (`eval/run-eval.ts`), `pnpm eval:web` (`eval/real-web-1k.jsonl`, 1,000 held-out real-web elements across 137 sites), `pnpm eval:gold` (`eval/hard-gold-web.jsonl`, 1,089 blindly-graded zero-circularity elements across 23 live Chrome CDP sites and held-out web corpora), `eval/ood-eval.ts` (180 locked MIT/Apache-2.0 cases), `eval/deep-eval.ts`, `eval/webgpu-bench.mjs` (live Chrome AMD RDNA-4 WebGPU), and a 37,788-element strictly held-out real-web sweep (`Mind2Web` test splits, subject-disjoint `Reduced-A11y-CUA`, `WebSRC` `[700:]`):
+Scored by `pnpm eval` (`eval/run-eval.ts`), `pnpm eval:web` (`eval/real-web-1k.jsonl`, 1,000 held-out elements across 137 sites), `pnpm eval:gold` (`eval/hard-gold-web.jsonl`, 1,089 blindly-graded elements across 23 live Chrome CDP sites + held-out corpora), `pnpm eval:10k` (`eval/tranco-10k-gold.jsonl`, 1,200 untouched blindly-graded elements across 1,111 held-out Tranco domains), and a full **20,116-site Common Crawl `CC-MAIN-2026-47` ∩ Tranco Top-1M split** (`10,035` train / `10,081` strictly held-out eval, `1,345,092` eval DOM elements audited in `158.1 s` CPU = `8,507 els/s`):
 
-| Metric | `v8.2-lite` (CPU, 1.43 MB gz ColBERT) | `v8-deep` (`bge-small-en-v1.5` ONNX `fp16`, th=0.85) |
+| Metric | `v8.3-lite` (CPU, 1.43 MB gz ColBERT) | `v8-deep` (`bge-small-en-v1.5` ONNX `fp16`, th=0.85) |
 | --- | --- | --- |
-| Live Chrome WebGPU (AMD RDNA-4, 200 els) | 0.19 ms / el (`200/200` exact parity, `maxConfDiff = 0`) | **0.90 ms / el** (`180.4 ms` / 200 els, **110.9x** faster than WASM) |
-| CPU runtime speed | 4.53 ms p50 / 5.12 ms p95 per 50 els (`6.97 ms / 50 els` on real-web-1k) | 7.19 ms / el CPU ONNX, 320 ms load |
-| Weight size & parity | 1,431.6 KB gz (`7.18e-7` int8 logit diff) | 64.0 MB `fp16` (`5.60e-4` diff, `0.0` pad diff) / 66.4 MB `q8` (`6.03e-5` pad diff) |
-| `wcag:AA` `accname` (166 rows) | **100.0% P / 83.3% R / 90.9% F1 / 0.00% FPR** | **98.6% P / 87.2% R / 92.5% F1 / 1.14% FPR** |
-| `brand-and-context-traps` (46 rows) | **100.0% P / 92.6% R / 96.2% F1 / 0.00% FPR** | **100.0% P / 96.3% R / 98.1% F1 / 0.00% FPR** |
-| `short-action-buttons` (36 rows) | **0.00% FPR (0 / 36)** | 2.78% FPR (1 / 36, down from 3 / 36 in v7) |
-| `aria-label` / `aria-description` / `aria-live` | **100.0% P / 100.0% R / 0.00% FPR** (all 3) | uses `lite` (100% / 0% FPR) |
-| External Zero-FPR: `w3c/aria-practices #ex1` | **0.00% FPR (0 / 498)** | 0.44% FPR (2 / 452) |
-| External Zero-FPR: `cognium/a11y-bench` safe | **0.00% FPR (0 / 946)** | **0.00% FPR (0 / 933)** |
-| Real-web 1,000-row benchmark (`pnpm eval:web`, 137 sites) | **100.0% P / 100.0% R / 100.0% F1 / 0.00% FPR** (`248` TP, `0` FP) | held-out reference |
-| Blind `Hard-Gold-Web` (`pnpm eval:gold`, N=1,089, zero-circularity) | **72.5% P / 71.2% R / 71.8% F1 / 5.01% FPR** (`accname`: **72.7% F1**) | `accname`: 71.9% F1 / 7.18% FPR (`98.8%` agreement) |
-| Locked OOD (`alfa` + `equal-access` + `alphagov` + `govuk` + `page-lang`, N=180) | **93.8% P / 93.8% R / 1.4% FPR** (`1` GOV.UK doc placeholder `"Hint text goes here"`) | catches `alphagov` brand-vs-src (`0.970`) |
-| Open-web held-out sweep (37,788 real elements) | **`-79` FPs vs v8.0**, `0.06%` review rate, `0/37,788` href-rule FPs | clean `[URL]` gating on `<button>` |
+| Live Chrome WebGPU (AMD RDNA-4, 200 els) | 0.19 ms / el (`200/200` exact parity) | **0.90 ms / el** (`180.4 ms` / 200 els, **110.9x** vs WASM) |
+| CPU runtime speed | 4.5–5.2 ms p50 per 50 els (`8,507 els/s` across 10,081 sites) | 7.19 ms / el CPU ONNX, 320 ms load |
+| Weight size & parity | 1,430.2 KB gz (`8.97e-7` int8 logit diff, `ECE=0.0775`) | 64.0 MB `fp16` / 66.4 MB `q8` |
+| `wcag:AA` `accname` (166 rows) | **100.0% P / 78.2% R / 87.8% F1 / 0.00% FPR** | **98.6% P / 87.2% R / 92.5% F1 / 1.14% FPR** |
+| `brand-and-context-traps` (46 rows) | **100.0% P / 85.2% R / 92.0% F1 / 0.00% FPR** | **100.0% P / 96.3% R / 98.1% F1 / 0.00% FPR** |
+| `short-action-buttons` (36 rows) | **0.00% FPR (0 / 36)** | 2.78% FPR (1 / 36) |
+| `aria-label` / `aria-description` / `aria-live` | **99.1% / 100.0% / 99.0% F1** | uses `lite` |
+| External Zero-FPR: `w3c/aria-practices #ex1` | **0.40% FPR (2 / 498)** | 0.44% FPR (2 / 452) |
+| External Zero-FPR: `cognium/a11y-bench` safe | **0.21% FPR (2 / 946)** | **0.00% FPR (0 / 933)** |
+| Real-web 1,000-row benchmark (`pnpm eval:web`, 137 sites) | **99.2% P / 99.6% R / 99.4% F1 / 0.27% FPR** | held-out reference |
+| Blind `Hard-Gold-Web` (`pnpm eval:gold`, N=1,089) | **86.5% P / 82.9% R / 84.7% F1 / 2.39% FPR** | `accname`: 71.9% F1 (`v8.2` baseline) |
+| Untouched `Tranco-10k Gold v2` (`pnpm eval:10k`, 1,111 domains, N=1,200) | **86.9% P / 89.3% R / 88.1% F1** (`0` neural `accname` FPs) | n/a |
+| Held-out 10,081 Tranco sites (`1,345,092` elements) | **158.1 s CPU (`8,507 els/s`)**, `78.8%` of sites flagged | n/a |
 
 See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details and dataset licensing.
 

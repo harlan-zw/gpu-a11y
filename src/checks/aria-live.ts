@@ -39,8 +39,11 @@ const CONTEXT_FREE_STATUS_WORDS = new Set([
   'restored',
   'cancelled',
   'canceled',
+  'reload',
+  'refresh',
 ])
 
+const LEADING_SYMBOL_RE = /^[^\p{L}\p{N}]+/u
 const TRAILING_PUNCT_RE = /[.!…]+$/
 const BARE_NUMBER_RE = /^\d+(?:[.,]\d+)?%?$/
 const WS_SPLIT_RE = /\s+/
@@ -61,7 +64,7 @@ export function auditAriaLiveRules(input: AriaLiveInput): AuditOutcome {
     }
   }
 
-  const stripped = text.replace(TRAILING_PUNCT_RE, '').trim().toLowerCase()
+  const stripped = text.replace(LEADING_SYMBOL_RE, '').replace(TRAILING_PUNCT_RE, '').trim().toLowerCase()
   if (CONTEXT_FREE_STATUS_WORDS.has(stripped) || BARE_NUMBER_RE.test(stripped)) {
     return {
       _tag: 'Flag',

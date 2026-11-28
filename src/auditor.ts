@@ -16,6 +16,7 @@ import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
 import { auditRules, normalizeAccNameInput } from './rules.ts'
 
+const ASCII_LATIN_RE = /[a-z]/i
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
 
 function nowMs(): number {
@@ -52,6 +53,22 @@ export function auditWithModel(
     failThreshold: options?.failThreshold,
     reviewThreshold: options?.reviewThreshold,
   }).outcome
+
+  // Guard: English-distilled word embeddings have zero semantic coverage on pure non-Latin scripts
+  // (Cyrillic, Korean, Hebrew, Arabic, CJK); deterministic rules still audit those scripts cleanly.
+  if (
+    outcome._tag === 'Flag'
+    && outcome.defect !== 'redundant-with-context'
+    && !ASCII_LATIN_RE.test(sample.accName)
+  ) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.8,
+      reason: 'Pure non-Latin text is outside English neural vocabulary (deterministic rules passed)',
+    }
+  }
 
   // Do not treat an extended multi-paragraph description/table (>= 400 chars and >= 2.5x alt length) as caption redundancy.
   if (

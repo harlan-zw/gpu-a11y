@@ -4,7 +4,7 @@ import { extractFromAxTreeNodes } from '../src/chrome.ts'
 import { serializeAccNameForDeep } from '../src/deep.ts'
 import { extractV8RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
 import { extractAllFromHtml } from '../src/html.ts'
-import { auditAriaLabel, auditHtml, auditPageTitle, auditRules } from '../src/index.ts'
+import { auditAriaLabel, auditAriaLive, auditHtml, auditPageTitle, auditRules } from '../src/index.ts'
 
 describe('v8 WCAG 3.1.1 page-lang mismatch check', () => {
   const EN_PROSE = 'Welcome to our documentation portal. This guide explains how to configure your project, manage your account settings, and deploy your application with confidence across multiple environments.'
@@ -259,5 +259,38 @@ describe('v8.2 live-site Chrome CDP and rule precision fixes', () => {
     // Link containing only <svg>/<img alt="Stripe logo"> has no visible text label -> visibleLabel is undefined.
     const stripeLink = batch.accNames.find(a => a.accName === 'Stripe homepage')
     expect(stripeLink?.context.visibleLabel).toBeUndefined()
+  })
+
+  it('handles M2 real-web precision and recall fixes across rules, aria-label, and aria-live', () => {
+    // Card headline prefix and trailing count badges pass WCAG 2.5.3 Label in Name.
+    expect(auditRules({ role: 'link', accName: 'Blade Runner 2099 Review', context: { visibleLabel: 'Blade Runner 2099 Review 4h ago - Review' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: '0 items in MY CART', context: { visibleLabel: 'MY CART 0' } })._tag).toBe('Pass')
+
+    // Short brand logos next to long case-study copy are not redundant captions.
+    expect(auditRules({ role: 'img', accName: 'Figma', context: { adjacentVisibleTextNoSelf: 'Figma streamlines development and strengthens security across engineering teams.' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'img', accName: 'Evan You', context: { adjacentVisibleTextNoSelf: 'Evan You' } })._tag).toBe('Flag')
+
+    // Leaked HTML tags, broken template slots, uppercase snake_case, and boilerplate image prefixes fail.
+    expect(auditRules({ role: 'img', accName: '<em>Hexed</em>' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'img', accName: 'Infinity Pool, MOVIE on , , Horror' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'img', accName: 'partnerName logo' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'input', accName: 'Logon_LogoutURLOriginal_Reg_href_InputField' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'img', accName: 'Image for \'Skeletons\'' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'img', accName: 'This contains an image of: 6 Best Exercises' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'link', accName: 'image unavailable Breaking news story' })._tag).toBe('Flag')
+
+    // Leaked URLs/code IDs in aria-label and symbol-prefixed context-free aria-live fail.
+    expect(auditAriaLabel({ role: 'link', ariaLabel: 'Privacy Policy http://example.com/privacy.html' })._tag).toBe('Flag')
+    expect(auditAriaLabel({ role: 'link', ariaLabel: 'Link to ui_helpCenter' })._tag).toBe('Flag')
+    expect(auditAriaLive({ text: '× Error', politeness: 'assertive', role: 'alert' })._tag).toBe('Flag')
+    expect(auditAriaLive({ text: 'reload', politeness: 'polite', role: 'status' })._tag).toBe('Flag')
+  })
+
+  it('parses malformed unclosed HTML tags in linear time without backtracking hangs', () => {
+    const malformed = `<div ${'data-attr="val" '.repeat(80)} data-unclosed="abc <a href="/ok">Pricing</a>`
+    const t0 = performance.now()
+    const batch = extractAllFromHtml(malformed)
+    expect(performance.now() - t0).toBeLessThan(100)
+    expect(batch).toBeDefined()
   })
 })

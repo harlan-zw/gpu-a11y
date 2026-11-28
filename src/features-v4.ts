@@ -25,7 +25,7 @@ export interface V4SampleInput {
   }
 }
 
-const WORD_RE = /[a-z0-9\u00C0-\u024F\u3040-\u9FFF]+/g
+const WORD_RE = /[\p{L}\p{N}]+/gu
 const WS_RE = /\s+/g
 const LEADING_UPPER_RE = /^[A-Z]/
 const FILE_EXT_RE = /\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b/i

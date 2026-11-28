@@ -22,7 +22,8 @@ import {
 } from '../src/index.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const DATA_PATH = join(ROOT, 'eval/hard-gold-web.jsonl')
+const DEFAULT_DATA_PATH = join(ROOT, 'eval/hard-gold-web.jsonl')
+const TRANCO_DATA_PATH = join(ROOT, 'eval/tranco-10k-gold.jsonl')
 const DEEP_DIR = '/home/harlan/scratch/accname_deep_v8'
 
 interface HardGoldRow {
@@ -100,7 +101,10 @@ function runLite(r: HardGoldRow): AuditOutcome {
 
 async function main(): Promise<void> {
   const runDeep = process.argv.includes('--deep')
-  const rows = readFileSync(DATA_PATH, 'utf8')
+  const useTranco = process.argv.includes('--tranco')
+  const dataPath = useTranco ? TRANCO_DATA_PATH : DEFAULT_DATA_PATH
+  const title = useTranco ? 'TRANCO-10K GOLD v2 (1,111 DOMAINS, ZERO-CIRCULARITY)' : 'HARD-GOLD-WEB (ZERO-CIRCULARITY)'
+  const rows = readFileSync(dataPath, 'utf8')
     .split('\n')
     .filter(Boolean)
     .map(l => JSON.parse(l) as HardGoldRow)
@@ -140,7 +144,7 @@ async function main(): Promise<void> {
   }
   const ms = performance.now() - t0
 
-  console.log('\n================ gpu-a11y HARD-GOLD-WEB (ZERO-CIRCULARITY) ================')
+  console.log(`\n================ gpu-a11y ${title} ================`)
   console.log(`N=${rows.length} (judge FAIL=${overall.tp + overall.fn}, PASS=${overall.fp + overall.tn}) | ${ms.toFixed(1)} ms (${(ms / rows.length * 50).toFixed(2)} ms / 50 els)`)
   console.log(formatLine('OVERALL (lite)', overall))
   console.log('\nBy source:')

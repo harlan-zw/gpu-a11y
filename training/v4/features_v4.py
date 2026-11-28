@@ -37,7 +37,7 @@ HEAD_CLASSES: dict[str, list[str]] = {
 
 NUM_RULE_FEATURES = 28
 
-WORD_RE = re.compile(r"[a-z0-9\u00c0-\u024f\u3040-\u9fff]+")
+WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 FILE_EXT_RE = re.compile(r"\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b", re.I)
 CAMERA_RE = re.compile(r"^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capture|pxl|mvimg)[_\-\s]?\d{2,}", re.I)
 RAW_URL_RE = re.compile(r"^(?:https?://|www\.)\S+$", re.I)
