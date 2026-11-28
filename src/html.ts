@@ -34,12 +34,11 @@ const VOID_TAGS = new Set([
 ])
 
 const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
-const TAG_OR_TEXT_RE = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/gi
 const ENTITY_RE = /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi
-const NON_CONTENT_BLOCK_RE = /<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi
-const NON_NEWLINE_RE = /[^\n]/g
 const WS_SPLIT_RE = /\s+/
 const HEADING_TAG_RE = /^h[1-6]$/
+const TAG_NAME_RE = /^([a-z][a-z0-9:-]*)/i
+const NON_CONTENT_TAGS = new Set(['script', 'style', 'noscript', 'template'])
 const PROSE_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'code', 'pre', 'svg', 'kbd', 'samp'])
 const INLINE_ERROR_HINT_RE = /(?:^|[-_\s])(?:error|invalid|err[-_]?msg|field[-_]?error|form[-_]?error|validation[-_]?error|helper[-_]?error)(?:$|[-_\s])/i
 
@@ -57,11 +56,6 @@ function decodeEntities(text: string): string {
   return text.replace(ENTITY_RE, m => HTML_ENTITIES[m.toLowerCase()] ?? m)
 }
 
-function stripNonContentBlocks(html: string): string {
-  return html.replace(NON_CONTENT_BLOCK_RE, match =>
-    match.replace(NON_NEWLINE_RE, ' '))
-}
-
 function parseAttributes(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {}
   ATTR_RE.lastIndex = 0
@@ -73,35 +67,87 @@ function parseAttributes(raw: string): Record<string, string> {
   return attrs
 }
 
+function countNewlines(str: string, start: number, end: number): number {
+  let n = 0
+  for (let i = start; i < end; i++) {
+    if (str.charCodeAt(i) === 10)
+      n++
+  }
+  return n
+}
+
+function findTagEnd(html: string, start: number): number {
+  const limit = Math.min(html.length, start + 16_384)
+  let quote = 0
+  for (let i = start; i < limit; i++) {
+    const c = html.charCodeAt(i)
+    if (quote !== 0) {
+      if (c === quote)
+        quote = 0
+    }
+    else if (c === 34 || c === 39) {
+      quote = c
+    }
+    else if (c === 62) {
+      return i
+    }
+  }
+  return -1
+}
+
 function parseHtml(html: string): HtmlNode {
-  const cleaned = stripNonContentBlocks(html)
+  const cleaned = html
+  const lowerHtml = html.toLowerCase()
   const root: HtmlNode = { tag: '#root', attrs: {}, children: [], line: 1 }
   const stack: HtmlNode[] = [root]
   let line = 1
+  let pos = 0
+  const len = cleaned.length
 
-  TAG_OR_TEXT_RE.lastIndex = 0
-  for (let match = TAG_OR_TEXT_RE.exec(cleaned); match !== null; match = TAG_OR_TEXT_RE.exec(cleaned)) {
-    const token = match[0]
-    const tokenLine = line
-    for (let i = 0; i < token.length; i++) {
-      if (token.charCodeAt(i) === 10)
-        line++
+  while (pos < len) {
+    const lt = cleaned.indexOf('<', pos)
+    if (lt === -1) {
+      const text = cleaned.slice(pos)
+      if (text)
+        stack.at(-1)!.children.push(decodeEntities(text))
+      break
     }
 
-    if (token.startsWith('<!--'))
-      continue
-
-    const text = match[4]
-    if (text !== undefined) {
+    if (lt > pos) {
+      const text = cleaned.slice(pos, lt)
+      line += countNewlines(cleaned, pos, lt)
       stack.at(-1)!.children.push(decodeEntities(text))
+      pos = lt
+    }
+
+    if (cleaned.startsWith('<!--', pos)) {
+      const end = cleaned.indexOf('-->', pos + 4)
+      const next = end === -1 ? len : end + 3
+      line += countNewlines(cleaned, pos, next)
+      pos = next
       continue
     }
 
-    const tag = (match[1] ?? '').toLowerCase()
-    if (!tag)
+    const gt = findTagEnd(cleaned, pos + 1)
+    if (gt === -1) {
+      // Unclosed malformed `<` — treat single char as text and advance linearly (prevents ReDoS).
+      stack.at(-1)!.children.push('<')
+      pos++
       continue
+    }
 
-    const isClosing = token.startsWith('</')
+    const tokenLine = line
+    line += countNewlines(cleaned, pos, gt + 1)
+    const inner = cleaned.slice(pos + 1, gt)
+    pos = gt + 1
+
+    const isClosing = inner.startsWith('/')
+    const body = isClosing ? inner.slice(1) : inner
+    const nameMatch = TAG_NAME_RE.exec(body)
+    if (!nameMatch)
+      continue
+    const tag = nameMatch[1].toLowerCase()
+
     if (isClosing) {
       for (let i = stack.length - 1; i > 0; i--) {
         if (stack[i].tag === tag) {
@@ -112,12 +158,31 @@ function parseHtml(html: string): HtmlNode {
       continue
     }
 
-    const attrs = parseAttributes(match[2] ?? '')
-    const selfClosing = match[3] === '/' || VOID_TAGS.has(tag)
+    if (NON_CONTENT_TAGS.has(tag)) {
+      const closeNeedle = `</${tag}`
+      const closeIdx = lowerHtml.indexOf(closeNeedle, pos)
+      if (closeIdx === -1) {
+        pos = len
+        break
+      }
+      const closeEnd = cleaned.indexOf('>', closeIdx + closeNeedle.length)
+      const next = closeEnd === -1 ? len : closeEnd + 1
+      line += countNewlines(cleaned, pos, next)
+      pos = next
+      continue
+    }
+
+    let rawAttrs = body.slice(nameMatch[0].length)
+    const trimmedEnd = rawAttrs.trimEnd()
+    const selfClosing = trimmedEnd.endsWith('/') || VOID_TAGS.has(tag)
+    if (trimmedEnd.endsWith('/'))
+      rawAttrs = trimmedEnd.slice(0, -1)
+
+    const attrs = parseAttributes(rawAttrs)
     const parent = stack.at(-1)!
     const node: HtmlNode = { tag, attrs, children: [], parent, line: tokenLine }
     parent.children.push(node)
-    if (!selfClosing)
+    if (!selfClosing && stack.length < 256)
       stack.push(node)
   }
 
@@ -134,25 +199,31 @@ function isHiddenNode(node: HtmlNode): boolean {
   return false
 }
 
-function collectVisibleText(node: HtmlNode, exclude?: HtmlNode): string {
-  if (node === exclude)
-    return ''
-  if ('hidden' in node.attrs || node.attrs['aria-hidden'] === 'true')
-    return ''
+function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600): string {
   const parts: string[] = []
-  for (const child of node.children) {
-    if (typeof child === 'string') {
-      const t = normalizeText(child)
-      if (t)
-        parts.push(t)
-    }
-    else if (child !== exclude) {
-      const t = collectVisibleText(child, exclude)
-      if (t)
-        parts.push(t)
+  let len = 0
+  function visit(cur: HtmlNode): void {
+    if (len >= maxChars || cur === exclude)
+      return
+    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true' || cur.tag === 'svg')
+      return
+    for (const child of cur.children) {
+      if (len >= maxChars)
+        break
+      if (typeof child === 'string') {
+        const t = normalizeText(child)
+        if (t) {
+          parts.push(t)
+          len += t.length + 1
+        }
+      }
+      else if (child !== exclude) {
+        visit(child)
+      }
     }
   }
-  return normalizeText(parts.join(' '))
+  visit(node)
+  return normalizeText(parts.join(' ')).slice(0, maxChars)
 }
 
 function hasInteractiveAncestor(node: HtmlNode): boolean {
@@ -468,12 +539,12 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
 
   function indexNodes(node: HtmlNode): void {
     if (node.attrs.id) {
-      const text = collectVisibleText(node)
+      const text = collectVisibleText(node, undefined, 400)
       if (text)
         textById.set(node.attrs.id, text)
     }
     if (node.tag === 'label' && node.attrs.for) {
-      const text = collectVisibleText(node)
+      const text = collectVisibleText(node, undefined, 400)
       if (text)
         labelsByFor.set(node.attrs.for, text)
     }

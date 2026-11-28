@@ -8,9 +8,13 @@ const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 const RAW_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i
 const SYMBOLS_ONLY_RE = /^[^\p{L}\p{N}]+$/u
 const OBJECT_LEAK_RE = /\[object\s+object\]/i
+const RAW_HTML_TAG_RE = /<\/?(?:em|strong|span|div|[abip]|br|img|svg|h[1-6])\b[^>]*>/i
+const EMPTY_TEMPLATE_SLOTS_RE = /,\s*,/
 const IMG_TEMPLATE_LEAK_RE = /\b(?:undefined|null|nan)\s+(?:logo|avatar|icon|image|photo|picture|banner|thumbnail|graphic)\b/i
+const IMAGE_UNAVAILABLE_RE = /^image\s+unavailable\b/i
 const COMPACT_METRIC_RE = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
 const BARE_NUMERIC_BADGE_RE = /^\d{1,3}$/
+const TRAILING_COUNT_BADGE_RE = /\s+\d{1,3}$/
 const KEYBOARD_HINT_RE = /\b(?:press|use)\s+(?:the\s+)?(?:enter|space|escape|esc|tab|arrow|up|down|left|right)\b/i
 const KBD_SHORTCUT_SUFFIX_RE = /\s+(?:ctrl|cmd|command|meta|alt|shift|[⌘⌃⌥])(?:\s*\+\s*|\s+)[a-z0-9/]$/i
 const USER_PROFILE_URL_RE = /(?:^|\/)(?:user\?id=|users?\/|u\/|@|profile\/)/i
@@ -18,10 +22,12 @@ const DIGIT_COMMA_RE = /(\d),(\d)/g
 const AMPERSAND_RE = /\s*&\s*/g
 const LEADING_LETTER_RE = /^\p{L}/u
 const HAS_DIGIT_RE = /\d/
-const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/
+const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
 const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 const CAMEL_ICON_ID_RE = /^(?:[a-z]{2,}[A-Z][a-z][A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?:Icon|Img|Image|Logo|Banner|Btn|Button))$/
-const REDUNDANT_PREFIX_RE = /^(?:(?:a|an)\s+)?(?:image of|picture of|photo(?:graph)? of|graphic of|icon of|illustration of|screenshot of)\b/i
+const IMG_CAMEL_VAR_PREFIX_RE = /^[a-z]{2,}[A-Z][a-zA-Z0-9]*\s+(?:logo|avatar|icon|image|photo|banner)$/
+const REDUNDANT_PREFIX_RE = /^(?:(?:a|an)\s+|this\s+contains\s+an?\s+)?(?:image\s+(?:of|for)|picture\s+(?:of|for)|photo(?:graph)?\s+(?:of|for)|graphic\s+of|icon\s+of|illustration\s+of|screenshot\s+of)\b/i
+const TRAILING_INPUT_ROLE_RE = /\s+checkbox$/i
 const AI_SLOP_OPENER_RE = /^(?:a\s+(?:high[- ]resolution|photorealistic|minimalist|vibrant|detailed|stunning|close[- ]up|wide[- ]angle)\s+(?:photo(?:graph)?|image|illustration|render|depiction)|the\s+image\s+(?:shows|depicts|features|captures)|this\s+(?:image|photograph|picture)\s+(?:shows|depicts|features))/i
 const HTML_ENTITY_RE = /&(?:gt|lt|amp|quot|nbsp|times|divide|minus|plus|ndash|mdash|hellip|#x?[0-9a-f]+);/gi
 const PAREN_HINT_RE = /\([^)]*\)/g
@@ -30,6 +36,21 @@ const NON_ALNUM_RE = /[^a-z0-9\u00C0-\u024F\u3040-\u9FFF\s]+/g
 const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'with', 'by', 'is', 'are', 'be', 'from'])
 const ABBREV_DOT_RE = /\b(?:mr|mrs|ms|dr|st|jr|sr|vs|oz|fl|no|inc|ltd|co)\./gi
 const SENTENCE_BREAK_GLOBAL_RE = /[.!?]\s+[A-Z]/g
+
+const GENERIC_HEADING_LABELS = new Set([
+  'heading',
+  'title',
+  'untitled',
+  'placeholder',
+  'blank',
+  'null',
+  'undefined',
+  'none',
+  'text',
+  'header',
+  'section',
+  'content',
+])
 
 const GENERIC_INPUT_LABELS = new Set([
   'info',
@@ -271,6 +292,8 @@ const GENERIC_ALT = new Set([
   'image description',
   'describe this image',
   'default alt text',
+  'screenshot image',
+  'meta image',
 ])
 
 const GENERIC_INTERACTIVE = new Set([
@@ -405,8 +428,11 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if ((SNAKE_ID_RE.test(name) && !isUserHandleLink) || CAMEL_ICON_ID_RE.test(name) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/code-id', 'Accessible name looks like a code identifier')
 
-  if (OBJECT_LEAK_RE.test(name) || (sample.role === 'img' && IMG_TEMPLATE_LEAK_RE.test(name)))
-    return flag('filename-or-code', 'gpu-a11y/template-leak', 'Accessible name leaks an unrendered JS template value')
+  if (OBJECT_LEAK_RE.test(name) || RAW_HTML_TAG_RE.test(name) || (sample.role === 'img' && (IMG_TEMPLATE_LEAK_RE.test(name) || IMG_CAMEL_VAR_PREFIX_RE.test(name) || EMPTY_TEMPLATE_SLOTS_RE.test(name))))
+    return flag('filename-or-code', 'gpu-a11y/template-leak', 'Accessible name leaks an unrendered JS template or HTML markup')
+
+  if (IMAGE_UNAVAILABLE_RE.test(name))
+    return flag('generic-placeholder', 'gpu-a11y/generic-alt', 'Accessible name leaks a broken image-unavailable placeholder')
 
   if (SYMBOLS_ONLY_RE.test(name))
     return flag('generic-placeholder', 'gpu-a11y/symbols', 'Accessible name contains only symbols')
@@ -421,16 +447,28 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
       const nameClean = normalizeForLabelInName(name, false)
       const visibleFull = normalizeForLabelInName(sample.context.visibleLabel, false)
       const visibleStripped = normalizeForLabelInName(sample.context.visibleLabel, true)
+      const visibleNoTrailCount = visibleStripped.replace(TRAILING_COUNT_BADGE_RE, '').trim()
       const isSingleAlphaIcon = visibleStripped.length === 1 && SINGLE_ALPHA_RE.test(visibleStripped)
       const matchesFull = visibleFull.length >= 1 && isContiguousWordMatch(nameClean, visibleFull)
       const matchesStripped = visibleStripped.length >= 1 && isContiguousWordMatch(nameClean, visibleStripped)
-      if (visibleStripped.length >= 1 && !isSingleAlphaIcon && !matchesFull && !matchesStripped)
+      const matchesNoTrailCount = visibleNoTrailCount.length >= 2 && HAS_DIGIT_RE.test(nameClean) && isContiguousWordMatch(nameClean, visibleNoTrailCount)
+      // Card links often put the exact headline in aria-label while visible child text appends a timestamp/excerpt.
+      const isHeadlinePrefix = nameClean.split(' ').length >= 3 && visibleFull.startsWith(`${nameClean} `)
+      if (visibleStripped.length >= 1 && !isSingleAlphaIcon && !matchesFull && !matchesStripped && !matchesNoTrailCount && !isHeadlinePrefix)
         return flag('ambiguous-in-context', 'gpu-a11y/label-in-name', 'Accessible name does not contain the visible label (WCAG 2.5.3)')
     }
   }
 
-  if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4 && adj.length <= Math.max(220, name.length * 4) && (lower === adj || adj.includes(lower)))
-    return flag('redundant-with-context', 'gpu-a11y/exact-redundant', 'Image alt text duplicates adjacent visible text')
+  if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4) {
+    const adjClean = adj.replace(NON_ALNUM_RE, ' ').replace(WS_RE, ' ').trim()
+    const nameClean = lower.replace(NON_ALNUM_RE, ' ').replace(WS_RE, ' ').trim()
+    const isExactCaption = lower === adj
+    const isProportionalDuplicate = adj.length <= Math.min(220, Math.max(48, name.length * 2.5))
+      && nameClean.length >= 4
+      && isContiguousWordMatch(adjClean, nameClean)
+    if (isExactCaption || isProportionalDuplicate)
+      return flag('redundant-with-context', 'gpu-a11y/exact-redundant', 'Image alt text duplicates adjacent visible text')
+  }
 
   // Catch reordered full-content-word redundancy on short captions (e.g. "Black leather running shoes" vs "Leather Running Shoes in Black - $120").
   if (sample.role === 'img' && adj.length >= 4 && adj.length <= Math.max(220, name.length * 2.5)) {
@@ -444,12 +482,12 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     return flag('generic-placeholder', 'gpu-a11y/generic-alt', 'Alt text uses a generic word or redundant media prefix')
 
   const strippedLower = lower.replace(TRAILING_LABEL_PUNCT_RE, '').trim()
-  if (sample.role === 'heading' && (GENERIC_ALT.has(strippedLower) || strippedLower === 'heading' || strippedLower === 'title'))
+  if (sample.role === 'heading' && GENERIC_HEADING_LABELS.has(strippedLower))
     return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Heading uses a generic placeholder')
 
   if (sample.role === 'input') {
-    if (GENERIC_ALT.has(strippedLower) || GENERIC_INPUT_LABELS.has(strippedLower))
-      return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Form field label uses a generic placeholder')
+    if (GENERIC_ALT.has(strippedLower) || GENERIC_INPUT_LABELS.has(strippedLower) || (name.split(' ').length <= 4 && TRAILING_INPUT_ROLE_RE.test(name)))
+      return flag('generic-placeholder', 'gpu-a11y/generic-label', 'Form field label uses a generic placeholder or role echo')
 
     if (sample.context.urlHint) {
       const labelSlot = inferInputLabelSlot(name)

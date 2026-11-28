@@ -109,17 +109,28 @@ def row_label(r: dict[str, Any]) -> str:
     return "ok"
 
 
+LATIN_TOK_RE = re.compile(r"[a-z]")
+
+
 def build_vocab(all_head_rows: dict[str, list[dict[str, Any]]], max_vocab: int) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for rows in all_head_rows.values():
         for r in rows:
             pt, st = get_primary_secondary(r)
             ctx = r.get("context") or {}
-            counts.update(tokenize_words(pt))
-            counts.update(tokenize_words(st))
+            for tok in tokenize_words(pt):
+                if LATIN_TOK_RE.search(tok):
+                    counts[tok] += 1
+            for tok in tokenize_words(st):
+                if LATIN_TOK_RE.search(tok):
+                    counts[tok] += 1
             counts.update(tokenize_url(str(ctx.get("urlHint") or "")))
-            counts.update(tokenize_words(str(ctx.get("fieldsetLegend") or "")))
-            counts.update(tokenize_words(str(ctx.get("tableHeaders") or "")))
+            for tok in tokenize_words(str(ctx.get("fieldsetLegend") or "")):
+                if LATIN_TOK_RE.search(tok):
+                    counts[tok] += 1
+            for tok in tokenize_words(str(ctx.get("tableHeaders") or "")):
+                if LATIN_TOK_RE.search(tok):
+                    counts[tok] += 1
     vocab = {"<unk>": 0}
     for tok, _ in counts.most_common(max_vocab - 1):
         vocab[tok] = len(vocab)
@@ -210,15 +221,17 @@ def build_v8_tensors(rows: list[dict[str, Any]], vocab: dict[str, int], char_buc
 def extract_targets(head: str, rows: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
     classes = HEAD_CLASSES[head]
     c2i = {c: i for i, c in enumerate(classes)}
+    fold = {"ambiguous-in-context": "generic-placeholder", "filename-or-code": "generic-placeholder"} if head == "accname" else {}
     hard = np.zeros(len(rows), dtype=np.int64)
     soft = np.zeros((len(rows), len(classes)), dtype=np.float32)
     for i, r in enumerate(rows):
-        lbl = row_label(r)
+        lbl = fold.get(row_label(r), row_label(r))
         if "teacher_probs" in r:
             p = [0.0] * len(classes)
             for k, v in r["teacher_probs"].items():
-                if k in c2i:
-                    p[c2i[k]] += float(v)
+                mk = fold.get(k, k)
+                if mk in c2i:
+                    p[c2i[mk]] += float(v)
             s = sum(p) or 1.0
             soft[i] = [v / s for v in p]
             hard[i] = c2i.get(lbl, int(np.argmax(soft[i])))
@@ -716,6 +729,7 @@ def main() -> None:
     parser.add_argument("--external-neg", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("/content/v8_lite_ablation_v2"))
     parser.add_argument("--only-compact", action="store_true")
+    parser.add_argument("--extra-10k-train", type=Path, default=None)
     args = parser.parse_args()
 
     rng = random.Random(42)
@@ -798,7 +812,36 @@ def main() -> None:
             "site": f"v81-clean:{role_c}:{txt_c[:10]}",
         })
 
-    acc_all = acc_kd + v4_pos
+    extra_10k_by_head: dict[str, list[dict[str, Any]]] = {h: [] for h in HEAD_ORDER}
+    if args.extra_10k_train and args.extra_10k_train.exists():
+        raw_10k = load_jsonl(args.extra_10k_train)
+        # Keep strictly Latin-script rows (English bge-small vocab) and balance small heads so Tranco
+        # enriches real-web diversity without swamping the curated W3C/v4 specialist datasets.
+        al_ok, al_fail = [], []
+        ad_ok, ad_fail = [], []
+        lv_ok, lv_fail = [], []
+        for r in raw_10k:
+            h = str(r.get("head") or "accname")
+            pt = str(r.get("primaryText") or r.get("accName") or "")
+            if not LATIN_TOK_RE.search(pt.lower()):
+                continue
+            lbl = row_label(r)
+            if h == "accname":
+                # Keep all qwen3.5:9b-verified rows plus up to 2,500 diverse Tranco clean anchors
+                if r.get("teacher") == "ollama:qwen3.5:9b" or len(extra_10k_by_head["accname"]) < 4500:
+                    extra_10k_by_head["accname"].append(r)
+            elif h == "aria-label" and r.get("teacher") == "ollama:qwen3.5:9b":
+                (al_ok if lbl == "ok" else al_fail).append(r)
+            elif h == "aria-description" and r.get("teacher") == "ollama:qwen3.5:9b":
+                (ad_ok if lbl == "ok" else ad_fail).append(r)
+            elif h == "aria-live" and r.get("teacher") == "ollama:qwen3.5:9b":
+                (lv_ok if lbl == "ok" else lv_fail).append(r)
+        extra_10k_by_head["aria-label"] = rng.sample(al_ok, min(140, len(al_ok))) + rng.sample(al_fail, min(20, len(al_fail)))
+        extra_10k_by_head["aria-description"] = ad_ok[:10] + ad_fail[:12]
+        extra_10k_by_head["aria-live"] = lv_ok[:10] + rng.sample(lv_fail, min(20, len(lv_fail)))
+        print("Loaded balanced Apache-2.0 Qwen3-labeled 10k-site rows:", {h: len(v) for h, v in extra_10k_by_head.items()}, flush=True)
+
+    acc_all = acc_kd + v4_pos + extra_10k_by_head["accname"]
     groups = np.array([str(r.get("site") or "default") for r in acc_all])
     gss = GroupShuffleSplit(n_splits=1, test_size=0.12, random_state=42)
     tr_i, va_i = next(gss.split(acc_all, groups=groups))
@@ -808,7 +851,7 @@ def main() -> None:
     print("Rebalanced accname train:", len(train_by_head["accname"]), Counter(row_label(r) for r in train_by_head["accname"]), flush=True)
 
     for h, fname in [("aria-label", "train_aria_label.jsonl"), ("aria-description", "train_aria_description.jsonl"), ("aria-live", "train_aria_live.jsonl")]:
-        rows = load_jsonl(args.v4_train_dir / fname)
+        rows = load_jsonl(args.v4_train_dir / fname) + extra_10k_by_head[h]
         if h == "aria-label":
             for txt, ph, r_l in [
                 ("Footnote 1", "", "link"), ("Footnote 8", "", "link"), ("Footnote 29", "", "link"),
