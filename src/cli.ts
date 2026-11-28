@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import type { DeepWeightDtype } from './deep-manifest.ts'
 import type { ElementAuditEntry, PageAuditReport, V4HeadName } from './types.ts'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { Buffer } from 'node:buffer'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { downloadDeepModel } from './deep-manifest.ts'
 import { auditHtml } from './index.ts'
 
@@ -10,6 +12,7 @@ export interface CliIo {
   stdout: (line: string) => void
   stderr: (line: string) => void
   readStdin?: () => string
+  stdinIsTTY?: boolean
 }
 
 interface ParsedArgs {
@@ -25,14 +28,16 @@ interface ParsedArgs {
   dtype?: DeepWeightDtype | 'all'
   dir?: string
   baseUrl?: string
+  error?: string
 }
 
 const VALID_CHECKS = new Set<V4HeadName>(['accname', 'aria-label', 'aria-description', 'aria-live'])
 
-const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specialists, 716 KB lite int8, optional WebGPU & Chrome CDP)
+const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specialists, 1.4 MB lite int8)
 
 Usage:
-  gpu-a11y check <file-or-dir...> [options]
+  curl -sL https://example.com | gpu-a11y [options]
+  gpu-a11y [check] <file-or-dir...> [options]
   gpu-a11y download-deep [--dtype q8|fp16|all] [--dir <path>] [--base-url <url>]
 
 Options:
@@ -63,6 +68,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let dtype: DeepWeightDtype | 'all' | undefined
   let dir: string | undefined
   let baseUrl: string | undefined
+  let error: string | undefined
 
   const args = [...argv]
   if (args[0] === 'check') {
@@ -75,55 +81,95 @@ function parseArgs(argv: string[]): ParsedArgs {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
+    const flag = eq === -1 ? arg : arg.slice(0, eq)
+    const takeValue = (): string | undefined => {
+      const value = eq === -1 ? args[++i] : arg.slice(eq + 1)
+      if (!value || (eq === -1 && (value.startsWith('--') || value === '-h' || value === '-v'))) {
+        error = `The ${flag} option needs a value.`
+        return undefined
+      }
+      return value
+    }
+
     if (arg === '-h' || arg === '--help') {
       command = 'help'
     }
     else if (arg === '-v' || arg === '--version') {
       command = 'version'
     }
-    else if (arg === '--json') {
+    else if (flag === '--json') {
       json = true
     }
-    else if (arg === '--sarif') {
+    else if (flag === '--sarif') {
       sarif = true
     }
-    else if (arg === '--ci') {
+    else if (flag === '--ci') {
       ci = true
     }
-    else if (arg === '--strict') {
+    else if (flag === '--strict') {
       strict = true
     }
-    else if (arg === '--rules-only') {
+    else if (flag === '--rules-only') {
       rulesOnly = true
     }
-    else if (arg === '--checks' && args[i + 1]) {
-      const parsedChecks = args[++i]
+    else if (flag === '--checks') {
+      const raw = takeValue()
+      if (!raw)
+        break
+      const parsedChecks = raw
         .split(',')
         .map(s => s.trim() as V4HeadName)
         .filter(c => VALID_CHECKS.has(c))
-      if (parsedChecks.length > 0)
-        checks = parsedChecks
+      if (parsedChecks.length === 0) {
+        error = `Unknown checks: ${raw}. Use accname, aria-label, aria-description, or aria-live.`
+        break
+      }
+      checks = parsedChecks
     }
-    else if (arg === '--threshold' && args[i + 1]) {
-      failThreshold = Number(args[++i])
+    else if (flag === '--threshold') {
+      const raw = takeValue()
+      if (!raw)
+        break
+      const parsed = Number(raw)
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        error = `Invalid threshold: ${raw}. Pass a number between 0 and 1.`
+        break
+      }
+      failThreshold = parsed
     }
-    else if (arg === '--dtype' && args[i + 1]) {
-      const d = args[++i]
-      if (d === 'q8' || d === 'fp16' || d === 'all')
-        dtype = d
+    else if (flag === '--dtype') {
+      const raw = takeValue()
+      if (!raw)
+        break
+      if (raw !== 'q8' && raw !== 'fp16' && raw !== 'all') {
+        error = `Unknown dtype: ${raw}. Use q8, fp16, or all.`
+        break
+      }
+      dtype = raw
     }
-    else if (arg === '--dir' && args[i + 1]) {
-      dir = args[++i]
+    else if (flag === '--dir') {
+      const raw = takeValue()
+      if (!raw)
+        break
+      dir = raw
     }
-    else if (arg === '--base-url' && args[i + 1]) {
-      baseUrl = args[++i]
+    else if (flag === '--base-url') {
+      const raw = takeValue()
+      if (!raw)
+        break
+      baseUrl = raw
     }
-    else if (!arg.startsWith('-') || arg === '-') {
+    else if (arg.startsWith('-') && arg !== '-') {
+      error = `Unknown option: ${flag}. Run gpu-a11y --help to list the options.`
+      break
+    }
+    else {
       targets.push(arg)
     }
   }
 
-  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks, dtype, dir, baseUrl }
+  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks, dtype, dir, baseUrl, error }
 }
 
 function collectHtmlFiles(target: string): string[] {
@@ -207,6 +253,10 @@ export async function runDownloadDeepCli(argv: string[], io?: CliIo): Promise<nu
     stderr: line => process.stderr.write(`${line}\n`),
   }
   const parsed = parseArgs(argv)
+  if (parsed.error) {
+    out.stderr(`gpu-a11y: ${parsed.error}`)
+    return 1
+  }
   const res = await downloadDeepModel({
     dtype: parsed.dtype ?? 'q8',
     dir: parsed.dir,
@@ -241,24 +291,39 @@ export function runCli(argv: string[], io?: CliIo): number {
     stdout: line => process.stdout.write(`${line}\n`),
     stderr: line => process.stderr.write(`${line}\n`),
     readStdin: () => readFileSync(0, 'utf8'),
+    stdinIsTTY: Boolean(process.stdin.isTTY),
   }
 
   const parsed = parseArgs(argv)
+  if (parsed.error) {
+    out.stderr(`gpu-a11y: ${parsed.error}`)
+    return 1
+  }
   if (parsed.command === 'download-deep') {
     out.stderr('gpu-a11y: download-deep is asynchronous; invoke the CLI binary or runDownloadDeepCli()')
     return 1
   }
-  if (parsed.command === 'help' || (parsed.command === 'check' && parsed.targets.length === 0)) {
+  if (parsed.command === 'help') {
     out.stdout(HELP_TEXT.trimEnd())
-    return parsed.command === 'help' ? 0 : 1
+    return 0
   }
   if (parsed.command === 'version') {
     out.stdout('gpu-a11y 0.0.0')
     return 0
   }
 
+  const stdinIsTTY = out.stdinIsTTY ?? (out.readStdin ? false : Boolean(process.stdin.isTTY))
+  const targets = parsed.targets.length > 0
+    ? parsed.targets
+    : (!stdinIsTTY ? ['-'] : [])
+
+  if (targets.length === 0) {
+    out.stdout(HELP_TEXT.trimEnd())
+    return 1
+  }
+
   const fileReports: Array<{ file: string, report: PageAuditReport }> = []
-  for (const target of parsed.targets) {
+  for (const target of targets) {
     if (target === '-') {
       const html = out.readStdin ? out.readStdin() : ''
       fileReports.push({
@@ -327,12 +392,35 @@ export function runCli(argv: string[], io?: CliIo): number {
   return 0
 }
 
-const isDirectExec = typeof process !== 'undefined'
-  && Array.isArray(process.argv)
-  && process.argv[1]
-  && (process.argv[1].endsWith('cli.mjs') || process.argv[1].endsWith('cli.ts'))
+async function readStdinAsync(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin)
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
+  return Buffer.concat(chunks).toString('utf8')
+}
 
-if (isDirectExec) {
+function needsStdin(argv: string[], stdinIsTTY: boolean): boolean {
+  const parsed = parseArgs(argv)
+  if (parsed.error || parsed.command !== 'check')
+    return false
+  if (parsed.targets.includes('-'))
+    return true
+  return parsed.targets.length === 0 && !stdinIsTTY
+}
+
+function isDirectCliExec(): boolean {
+  if (typeof process === 'undefined' || !Array.isArray(process.argv) || !process.argv[1])
+    return false
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  }
+  catch {
+    // Fall back to filename suffix when argv[1] cannot be resolved (for example virtual runners).
+    return process.argv[1].endsWith('cli.mjs') || process.argv[1].endsWith('cli.ts')
+  }
+}
+
+if (isDirectCliExec()) {
   const cliArgs = process.argv.slice(2)
   if (cliArgs[0] === 'download-deep') {
     runDownloadDeepCli(cliArgs).then((code) => {
@@ -343,6 +431,22 @@ if (isDirectExec) {
     })
   }
   else {
-    process.exitCode = runCli(cliArgs)
+    const stdinIsTTY = Boolean(process.stdin.isTTY)
+    if (needsStdin(cliArgs, stdinIsTTY)) {
+      readStdinAsync().then((stdinHtml) => {
+        process.exitCode = runCli(cliArgs, {
+          stdout: line => process.stdout.write(`${line}\n`),
+          stderr: line => process.stderr.write(`${line}\n`),
+          readStdin: () => stdinHtml,
+          stdinIsTTY: false,
+        })
+      }).catch((err) => {
+        process.stderr.write(`gpu-a11y: failed to read stdin: ${err instanceof Error ? err.message : String(err)}\n`)
+        process.exitCode = 1
+      })
+    }
+    else {
+      process.exitCode = runCli(cliArgs)
+    }
   }
 }
