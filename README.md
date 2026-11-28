@@ -26,11 +26,13 @@ pnpm add -D gpu-a11y
 
 ### CLI
 
+Pipe any page or local HTML into `gpu-a11y`, or pass files and directories:
+
 ```bash
-pnpm exec gpu-a11y check ./dist --ci
-pnpm exec gpu-a11y check index.html --json
-pnpm exec gpu-a11y check ./dist --sarif > gpu-a11y.sarif
-pnpm exec gpu-a11y download-deep --dtype fp16
+curl -sL https://example.com | pnpm exec gpu-a11y
+curl -sL https://example.com | pnpm exec gpu-a11y --json --ci
+pnpm exec gpu-a11y ./dist --ci
+pnpm exec gpu-a11y ./dist --sarif > gpu-a11y.sarif
 ```
 
 ### Node / Vitest / Playwright
