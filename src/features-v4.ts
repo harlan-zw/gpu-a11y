@@ -291,3 +291,104 @@ export function extractV8RuleFeatures(sample: V4SampleInput): Float32Array {
   out[31] = isImgUrl
   return out
 }
+
+const DATE_SEQ_RE_V9 = /^\d{6,8}[_-]\d{1,4}$/
+const HEX_HASH_RE_V9 = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+const SYMBOLS_ONLY_RE_V9 = /^[^\p{L}\p{N}]+$/u
+const OBJECT_LEAK_RE_V9 = /\[object\s+object\]/i
+const RAW_HTML_TAG_RE_V9 = /<\/?(?:em|strong|span|div|[abip]|br|img|svg|h[1-6])\b[^>]*>/i
+const USER_PROFILE_URL_RE_V9 = /(?:^|\/)(?:user\?id=|users?\/|u\/|@|profile\/)/i
+const REDUNDANT_PREFIX_RE_V9 = /^(?:(?:a|an)\s+|this\s+contains\s+an?\s+)?(?:image\s+(?:of|for)|picture\s+(?:of|for)|photo(?:graph)?\s+(?:of|for)|graphic\s+of|icon\s+of|illustration\s+of|screenshot\s+of)\b/i
+const AI_SLOP_OPENER_RE_V9 = /^(?:a\s+(?:high[- ]resolution|photorealistic|minimalist|vibrant|detailed|stunning|close[- ]up|wide[- ]angle)\s+(?:photo(?:graph)?|image|illustration|render|depiction)|the\s+image\s+(?:shows|depicts|features|captures)|this\s+(?:image|photograph|picture)\s+(?:shows|depicts|features))/i
+const COMPACT_METRIC_RE_V9 = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
+const BARE_NUMERIC_RE_V9 = /^\d{1,3}(?:,\d{3})*$/
+const ANY_SNAKE_RE_V9 = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/i
+const TRAILING_PUNCT_RE_V9 = /[:*]+$/g
+const HTML_ENTITY_RE_V9 = /&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi
+const NON_ALNUM_CLEAN_RE_V9 = /[^a-z0-9\u00C0-\u024F\s]+/g
+const GENERIC_INTERACTIVE_V9 = new Set([
+  'click here',
+  'click',
+  'here',
+  'read more',
+  'learn more',
+  'more',
+  'see more',
+  'view more',
+  'more info',
+  'link',
+  'go',
+  'info',
+  'this link',
+  'website',
+  'page',
+])
+const GENERIC_LINK_ONLY_V9 = new Set(['details', 'continue', 'download'])
+const GENERIC_HEADING_V9 = new Set(['heading', 'title', 'untitled', 'placeholder', 'blank', 'null', 'undefined', 'none', 'text', 'header', 'section', 'content'])
+const GENERIC_INPUT_V9 = new Set(['info', 'menu', 'data', 'value', 'text', 'enter', 'item', 'detail', 'details', 'input', 'field', 'search here', 'heading', 'title'])
+
+/** Exact 40 deterministic features (32 v8 + 8 soft/hard arbiter signals) matching `training/v9/features_v9.py`. */
+export function extractV9RuleFeatures(sample: V4SampleInput): Float32Array {
+  const base32 = extractV8RuleFeatures(sample)
+  const out = new Float32Array(40)
+  out.set(base32, 0)
+
+  const role = (sample.role || 'img').toLowerCase()
+  const name = (sample.primaryText || '').replace(WS_RE, ' ').trim()
+  const lower = name.toLowerCase()
+  const strippedLower = lower.replace(TRAILING_PUNCT_RE_V9, '').trim()
+  const ctx = sample.context ?? {}
+  const secondaryRaw = sample.secondaryText ?? ctx.adjacentVisibleTextNoSelf ?? ''
+  const adj = secondaryRaw.replace(WS_RE, ' ').trim()
+  const url = (ctx.urlHint || '').replace(WS_RE, ' ').trim()
+  const visibleRaw = (ctx.visibleLabel || '').replace(WS_RE, ' ').trim()
+  const dup = Math.max(1, ctx.duplicateCount || 1)
+  const wc = name ? name.split(' ').length : 0
+  const isDownload = Boolean(ctx.isDownload)
+
+  const isUserHandle = role === 'link' && USER_PROFILE_URL_RE_V9.test(url)
+  const softCodeId = (ANY_SNAKE_RE_V9.test(name) && !isUserHandle) || CAMEL_CODE_RE.test(name) || (role === 'img' && KEBAB_RE.test(name))
+
+  let softLabelInName = false
+  if (visibleRaw && !COMPACT_METRIC_RE_V9.test(visibleRaw) && !BARE_NUMERIC_RE_V9.test(visibleRaw)) {
+    const nClean = lower.replace(HTML_ENTITY_RE_V9, ' ').replace(NON_ALNUM_CLEAN_RE_V9, ' ').replace(WS_RE, ' ').trim()
+    const vClean = visibleRaw.toLowerCase().replace(HTML_ENTITY_RE_V9, ' ').replace(NON_ALNUM_CLEAN_RE_V9, ' ').replace(WS_RE, ' ').trim()
+    const isHeadlinePrefix = nClean.split(' ').length >= 3 && vClean.startsWith(`${nClean} `)
+    if (vClean.length >= 2 && !` ${nClean} `.includes(` ${vClean} `) && !isHeadlinePrefix)
+      softLabelInName = true
+  }
+
+  const softGenericInteractive = (role === 'link' || role === 'button')
+    && (GENERIC_INTERACTIVE_V9.has(lower) || (role === 'link' && GENERIC_LINK_ONLY_V9.has(lower)))
+
+  const softDuplicateInteractive = (role === 'link' && url.length > 0 && ((dup >= 3 && wc <= 3) || (dup >= 2 && wc === 1)))
+    || (role === 'button' && dup >= 3 && wc <= 2 && !adj && !(ctx.tableHeaders || '').trim())
+
+  const softAiSlop = role === 'img' && (AI_SLOP_OPENER_RE_V9.test(name) || name.length > 180)
+
+  const softFilenameUrl = !isDownload && (
+    FILE_EXT_RE.test(name)
+    || CAMERA_RE.test(name)
+    || DATE_SEQ_RE_V9.test(name)
+    || HEX_HASH_RE_V9.test(name)
+    || RAW_URL_RE.test(name)
+  )
+
+  const softGenericLabel = (role === 'heading' && GENERIC_HEADING_V9.has(strippedLower))
+    || (role === 'input' && (GENERIC_WORDS.has(strippedLower) || GENERIC_INPUT_V9.has(strippedLower)))
+
+  const hardDetSignal = SYMBOLS_ONLY_RE_V9.test(name)
+    || OBJECT_LEAK_RE_V9.test(name)
+    || RAW_HTML_TAG_RE_V9.test(name)
+    || (role === 'img' && (base32[16] > 0.5 || GENERIC_WORDS.has(lower) || REDUNDANT_PREFIX_RE_V9.test(name)))
+
+  out[32] = softCodeId ? 1 : 0
+  out[33] = softLabelInName ? 1 : 0
+  out[34] = softGenericInteractive ? 1 : 0
+  out[35] = softDuplicateInteractive ? 1 : 0
+  out[36] = softAiSlop ? 1 : 0
+  out[37] = softFilenameUrl ? 1 : 0
+  out[38] = softGenericLabel ? 1 : 0
+  out[39] = hardDetSignal ? 1 : 0
+  return out
+}

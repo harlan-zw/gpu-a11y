@@ -121,11 +121,11 @@ if (loaded._tag === 'Ok')
 Each finding in `report.findings` has `outcome._tag === 'Flag'` with `outcome.defect`, `outcome.ruleId`, `outcome.reason`, and `input.accName`:
 
 - `filename-or-code`: replace filenames, URLs, camelCase, or template tokens with human purpose.
-- `visual-not-functional`: on interactive icons, describe the action (`Search`), not the graphic (`magnifying glass icon`).
-- `generic-placeholder` / `ambiguous-in-context`: make link or button text specific (`View pricing`, not `Click here`).
+- `visual-not-functional`: on interactive icons, describe the action (`Search`) instead of the graphic (`magnifying glass icon`).
+- `generic-placeholder` / `ambiguous-in-context`: write specific link or button labels (`View pricing` instead of `Click here`).
 - `redundant-with-context`: set `alt=""` on decorative images that repeat adjacent text.
-- `role-echo-in-label` / `meaningless-landmark-or-dialog`: drop redundant role words (`Main`, not `Main navigation` on a `nav` landmark).
-- `paraphrased-label-echo` / `vague-error-or-filler`: explain how to fix the error instead of repeating the field name or saying `Invalid input`.
+- `role-echo-in-label` / `meaningless-landmark-or-dialog`: drop redundant role words (`Main` instead of `Main navigation` on a `nav` landmark).
+- `paraphrased-label-echo` / `vague-error-or-filler`: explain how to fix the error instead of repeating the field name or writing `Invalid input`.
 - `assertive-abuse` / `context-free-status`: use `role="status"` or `aria-live="polite"` for routine toasts and name what changed.
 
 ## Traps

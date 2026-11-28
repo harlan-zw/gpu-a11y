@@ -14,7 +14,7 @@ import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
-import { auditRules, normalizeAccNameInput } from './rules.ts'
+import { auditRules, normalizeAccNameInput, SOFT_ARBITER_RULES } from './rules.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
@@ -32,13 +32,17 @@ export function auditWithModel(
   const sample = normalizeAccNameInput(rawInput)
   const mode = options?.mode ?? 'hybrid'
 
+  const activeModel = options?.model ?? model
+  const isV9Arbiter = activeModel?.meta.format === 'm2v-colbert-film-int8-v9'
+
   if (mode !== 'model') {
     const ruleOutcome = auditRules(sample)
-    if (ruleOutcome._tag === 'Flag' || mode === 'rules')
+    if (mode === 'rules')
+      return ruleOutcome
+    if (ruleOutcome._tag === 'Flag' && (!isV9Arbiter || !SOFT_ARBITER_RULES.has(ruleOutcome.ruleId)))
       return ruleOutcome
   }
 
-  const activeModel = options?.model ?? model
   if (!activeModel) {
     return {
       _tag: 'Pass',
@@ -267,10 +271,12 @@ export async function auditBatchAsync(
   const pendingIndices: number[] = []
   const pendingInputs = []
 
+  const isV9Arbiter = model.meta.format === 'm2v-colbert-film-int8-v9'
+
   for (let i = 0; i < normalized.length; i++) {
     if (mode !== 'model') {
       const ruleOutcome = auditRules(normalized[i])
-      if (ruleOutcome._tag === 'Flag' || mode === 'rules') {
+      if (mode === 'rules' || (ruleOutcome._tag === 'Flag' && (!isV9Arbiter || !SOFT_ARBITER_RULES.has(ruleOutcome.ruleId)))) {
         outcomes[i] = ruleOutcome
         continue
       }

@@ -1618,5 +1618,197 @@
         "fpr": 0.21
       }
     }
+  },
+  "v9.0-lite": {
+    "version": "v9.0-lite",
+    "timestamp": "2026-11-28T13:01:36.973Z",
+    "format": "m2v-colbert-film-int8-v9",
+    "sha256": "b65c6fc704a9",
+    "payloadRawKb": 1645.9,
+    "payloadGzipKb": 1433.9,
+    "cpu50P50Ms": 4.728,
+    "cpu50P95Ms": 5.702,
+    "parityMaxProbDiff": 0.00000124,
+    "ece15": 0.0775,
+    "recallAt1PctFpr": 80.77,
+    "slices": {
+      "w3c-act": {
+        "total": 95,
+        "tp": 28,
+        "fp": 3,
+        "fn": 16,
+        "tn": 48,
+        "precision": 90.32,
+        "recall": 63.64,
+        "f1": 74.67,
+        "fpr": 5.88,
+        "reviewCount": 0
+      },
+      "accessguru": {
+        "total": 24,
+        "tp": 13,
+        "fp": 0,
+        "fn": 11,
+        "tn": 0,
+        "precision": 100,
+        "recall": 54.17,
+        "f1": 70.27,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "mozilla-alt": {
+        "total": 220,
+        "tp": 0,
+        "fp": 0,
+        "fn": 18,
+        "tn": 202,
+        "precision": 100,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "brand-and-context-traps": {
+        "total": 46,
+        "tp": 23,
+        "fp": 0,
+        "fn": 4,
+        "tn": 19,
+        "precision": 100,
+        "recall": 85.19,
+        "f1": 92,
+        "fpr": 0,
+        "reviewCount": 2
+      },
+      "short-action-buttons": {
+        "total": 36,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 36,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "ALL-v3-385": {
+        "total": 385,
+        "tp": 64,
+        "fp": 3,
+        "fn": 49,
+        "tn": 269,
+        "precision": 95.52,
+        "recall": 56.64,
+        "f1": 71.11,
+        "fpr": 1.1,
+        "reviewCount": 2
+      },
+      "ALL-v4-421": {
+        "total": 421,
+        "tp": 64,
+        "fp": 3,
+        "fn": 49,
+        "tn": 305,
+        "precision": 95.52,
+        "recall": 56.64,
+        "f1": 71.11,
+        "fpr": 0.97,
+        "reviewCount": 2
+      },
+      "wcag:AA": {
+        "total": 166,
+        "tp": 61,
+        "fp": 0,
+        "fn": 17,
+        "tn": 88,
+        "precision": 100,
+        "recall": 78.21,
+        "f1": 87.77,
+        "fpr": 0,
+        "reviewCount": 2
+      },
+      "wcag:AAA": {
+        "total": 28,
+        "tp": 3,
+        "fp": 0,
+        "fn": 10,
+        "tn": 15,
+        "precision": 100,
+        "recall": 23.08,
+        "f1": 37.5,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "wcag:vision": {
+        "total": 227,
+        "tp": 0,
+        "fp": 3,
+        "fn": 22,
+        "tn": 202,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 1.46,
+        "reviewCount": 0
+      },
+      "head:aria-label": {
+        "total": 96,
+        "tp": 56,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "head:aria-description": {
+        "total": 88,
+        "tp": 46,
+        "fp": 0,
+        "fn": 2,
+        "tn": 40,
+        "precision": 100,
+        "recall": 95.83,
+        "f1": 97.87,
+        "fpr": 0,
+        "reviewCount": 1
+      },
+      "head:aria-live": {
+        "total": 88,
+        "tp": 48,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      }
+    },
+    "external": {
+      "w3cApgEx1": {
+        "files": 76,
+        "elements": 498,
+        "falseFails": 2,
+        "fpr": 0.4
+      },
+      "veduisNonAxe": {
+        "pairs": 26,
+        "reachablePairs": 19,
+        "pairFlipAcc": 10.53,
+        "failHits": 2,
+        "passFps": 1
+      },
+      "cogniumSafe": {
+        "files": 93,
+        "elements": 946,
+        "falseFails": 1,
+        "fpr": 0.11
+      }
+    }
   }
 }
