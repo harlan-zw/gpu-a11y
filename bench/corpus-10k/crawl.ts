@@ -44,6 +44,7 @@ const BLOCK_PAGE = /^(?:just a moment[.!…]*|attention required[.!]?|access den
 interface CrawlOptions {
   fetcher: FetchPage
   concurrency?: number
+  maxAttempts?: number
   signal?: AbortSignal
   now?: () => number
   minDelayMs?: number
@@ -182,11 +183,17 @@ function transport(options: CrawlOptions, signal: AbortSignal, now: () => number
         url = reply.url
         continue
       }
-      if (reply._tag === 'Ok')
-        return { _tag: 'Ok', rules: robotsParser(initial.href, new TextDecoder().decode(reply.bytes)) }
-      if (reply.error.status !== null && [400, 404, 410].includes(reply.error.status))
-        return { _tag: 'Ok', rules: robotsParser(initial.href, '') }
-      return reply
+      if (reply._tag === 'Err' && (reply.error.status === null || ![400, 404, 410].includes(reply.error.status)))
+        return reply
+      const contents = reply._tag === 'Ok' ? new TextDecoder().decode(reply.bytes) : ''
+      // A redirect to the exact robots endpoint already checked the destination origin's policy.
+      if (url.origin !== initial.origin && url.href === `${url.origin}/robots.txt` && !robots.has(url.origin)) {
+        robots.set(url.origin, {
+          policy: Promise.resolve({ _tag: 'Ok', rules: robotsParser(url.href, contents) }),
+          refreshAt: Infinity,
+        })
+      }
+      return { _tag: 'Ok', rules: robotsParser(initial.href, contents) }
     }
     return failure('too many robots redirects')
   }
@@ -230,7 +237,7 @@ function transport(options: CrawlOptions, signal: AbortSignal, now: () => number
   return { get, allowed }
 }
 
-function inspectHtml(html: string): { links: string[], lang: string, title: string } {
+function inspectHtml(html: string, collectLinks: boolean): { links: string[], lang: string, title: string } {
   const document = parse(html)
   const nodes: (typeof document.childNodes)[number][] = [...document.childNodes]
   const links: string[] = []
@@ -247,7 +254,7 @@ function inspectHtml(html: string): { links: string[], lang: string, title: stri
       }
       if (node.tagName === 'html')
         lang = normalizePrimaryLang(node.attrs.find(attr => attr.name === 'lang')?.value)
-      if (node.tagName === 'a' && !node.attrs.some(attr => attr.name === 'download')) {
+      if (collectLinks && node.tagName === 'a' && !node.attrs.some(attr => attr.name === 'download')) {
         const href = node.attrs.find(attr => attr.name === 'href')?.value
         if (href && links.length < 10_000)
           links.push(href)
@@ -310,8 +317,7 @@ function sitemapLocations(text: string): string[] {
   return [...text.matchAll(SITEMAP_LOCATION)].slice(0, 10_000).map(match => match[1]!.trim().replaceAll('&amp;', '&'))
 }
 
-async function discover(network: Transport, site: string, home: URL, html: string, seed: string): Promise<{ url: URL, kind: string }[]> {
-  const links = inspectHtml(html).links
+async function discover(network: Transport, site: string, home: URL, links: string[], seed: string): Promise<{ url: URL, kind: string }[]> {
   const known = new Set(links.flatMap((link) => {
     const url = candidate(link, home, site)
     return url ? [pageKind(url.pathname)] : []
@@ -392,6 +398,9 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
   const concurrency = options.concurrency ?? 24
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64)
     throw new Error('Use a concurrency between 1 and 64.')
+  const maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_ATTEMPTS)
+    throw new Error(`Use a maximum attempt count between 1 and ${MAX_ATTEMPTS}.`)
   const unlock = lockCrawl(dir)
   const abort = new AbortController()
   const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal
@@ -400,6 +409,17 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
   const network = transport(options, signal, now)
   try {
     initManifest(db, manifest)
+    if (maxAttempts < MAX_ATTEMPTS) {
+      // A resumed crawl may have scheduled retries under a higher limit.
+      transaction(db, () => {
+        db.prepare(`
+          DELETE FROM retry_after WHERE page_id IN (
+            SELECT id FROM pages WHERE state = 'pending' AND attempts >= ?
+          )
+        `).run(maxAttempts)
+        db.prepare(`UPDATE pages SET state = 'skipped' WHERE state = 'pending' AND attempts >= ?`).run(maxAttempts)
+      })
+    }
     const insert = db.prepare('INSERT OR IGNORE INTO pages (site, requested_url, kind) VALUES (?, ?, ?)')
     const finish = db.prepare(`
       UPDATE pages SET state = ?, url = ?, status = ?, reason = ?, stack = ?, lang = ?,
@@ -413,7 +433,7 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       SELECT count(*) AS count FROM pages WHERE kind = 'home' AND state != 'skipped'
     `)!.count
 
-    async function fetchPage(site: string, page: Page): Promise<void> {
+    async function fetchPage(site: string, page: Page): Promise<string[] | undefined> {
       const url = new URL(page.requested_url)
       let reply = await network.get(url, site, 'page')
       if (reply._tag === 'Err' && reply.error.status === null && page.kind === 'home' && url.hostname === site
@@ -426,7 +446,7 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       }
       signal.throwIfAborted()
       if (reply._tag === 'Err') {
-        const pending = reply.error.retry && page.attempts + 1 < MAX_ATTEMPTS
+        const pending = reply.error.retry && page.attempts + 1 < maxAttempts
         transaction(db, () => {
           finish.run(pending ? 'pending' : 'skipped', null, reply.error.status, reply.error.reason, null, null, null, null, new Date(now()).toISOString(), page.id)
           defer.run(page.id)
@@ -441,7 +461,7 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       }
       const type = reply.headers.get('content-type')!
       const html = decodeHtml(reply.bytes, type)
-      const { lang, title } = inspectHtml(html)
+      const { lang, title, links } = inspectHtml(html, page.kind === 'home')
       const stack = stackFor(site, html, reply.headers)
       const duplicate = get(db, 'SELECT 1 FROM pages WHERE site = ? AND url = ? AND state = \'cached\'', site, reply.url.href)
       let reason: string | null = null
@@ -454,21 +474,30 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       const hash = reason ? null : await cacheHtml(dir, reply.bytes)
       finish.run(reason ? 'skipped' : 'cached', reply.url.href, reply.status, reason, stack, lang, hash, type, new Date(now()).toISOString(), page.id)
       defer.run(page.id)
-      if (reason && page.kind === 'home')
-        reservedHomes--
+      if (page.kind === 'home') {
+        if (reason)
+          reservedHomes--
+        else
+          return links
+      }
     }
 
     async function visit(site: Site): Promise<void> {
       const home = get<Page>(db, 'SELECT * FROM pages WHERE site = ? AND kind = \'home\'', site.site)!
       const runnable = (id: number): boolean => !get(db, 'SELECT 1 FROM retry_after WHERE page_id = ? AND at > ?', id, now())
-      if (home.state === 'pending' && runnable(home.id))
-        await fetchPage(site.site, home)
+      const homeLinks = home.state === 'pending' && runnable(home.id) ? await fetchPage(site.site, home) : undefined
       if (!site.planned) {
         const updated = get<Page>(db, 'SELECT * FROM pages WHERE id = ?', home.id)!
         if (updated.state === 'pending')
           return
         const links = updated.state === 'cached'
-          ? await discover(network, site.site, new URL(updated.url!), await readSnapshot(dir, { hash: updated.hash!, content_type: updated.content_type! }), manifest.seed)
+          ? await discover(
+              network,
+              site.site,
+              new URL(updated.url!),
+              homeLinks ?? inspectHtml(await readSnapshot(dir, { hash: updated.hash!, content_type: updated.content_type! }), true).links,
+              manifest.seed,
+            )
           : []
         signal.throwIfAborted()
         transaction(db, () => {

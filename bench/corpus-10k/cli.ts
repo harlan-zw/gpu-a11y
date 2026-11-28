@@ -54,6 +54,7 @@ async function main(): Promise<void> {
       'output': { type: 'string' },
       'manifest': { type: 'string' },
       'concurrency': { type: 'string' },
+      'max-attempts': { type: 'string' },
       'wait-for-retries': { type: 'boolean' },
       'engine': { type: 'string' },
       'version': { type: 'string' },
@@ -72,7 +73,7 @@ async function main(): Promise<void> {
   }
   const optionsByCommand: Record<string, string[]> = {
     targets: ['tranco', 'training-domains', 'count', 'reserve', 'lang', 'all-scripts', 'seed', 'output'],
-    crawl: ['cache', 'manifest', 'concurrency', 'wait-for-retries'],
+    crawl: ['cache', 'manifest', 'concurrency', 'max-attempts', 'wait-for-retries'],
     audit: ['cache', 'engine', 'version', 'mode', 'workers'],
     report: ['cache', 'limit'],
     diff: ['cache'],
@@ -125,6 +126,7 @@ async function main(): Promise<void> {
       const result = await crawlCorpus(db, dir, manifest, {
         fetcher: network.fetcher,
         concurrency: Number(values.concurrency ?? '24'),
+        maxAttempts: values['max-attempts'] === undefined ? undefined : Number(values['max-attempts']),
         waitForRetries: values['wait-for-retries'],
         signal: controller.signal,
       })

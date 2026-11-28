@@ -54,13 +54,21 @@ export function startReplayPool(workers: number, config: WorkerConfig): Replay &
   for (let i = 0; i < workers; i++)
     lanes.push(startWorker(config))
   const perWorker = 8
+  const pagesPerTask = 2
   return {
     batchSize: workers * perWorker,
     async score(pages) {
-      const results = await Promise.all(lanes.map((worker, index) => {
-        const group = pages.slice(index * perWorker, (index + 1) * perWorker)
-        return group.length ? worker.score(group) : []
-      }))
+      const results = Array.from<AuditedPage[]>({ length: Math.ceil(pages.length / pagesPerTask) })
+      let next = 0
+      async function scoreLane(worker: ReplayWorker): Promise<void> {
+        while (next < results.length) {
+          const index = next++
+          const offset = index * pagesPerTask
+          results[index] = await worker.score(pages.slice(offset, offset + pagesPerTask))
+        }
+      }
+      // Refill each lane as it becomes idle. Keep the original page order for SQLite writes.
+      await Promise.all(lanes.map(scoreLane))
       return results.flat()
     },
     close: () => Promise.all(lanes.map(worker => worker.close())),
