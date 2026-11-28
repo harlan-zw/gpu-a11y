@@ -58,6 +58,7 @@ interface DomAttrEnrichment {
   autocomplete?: string
   placeholder?: string
   isDownload?: boolean
+  hasAriaDescAttr?: boolean
   lang?: string
   selector?: string
 }
@@ -339,6 +340,7 @@ async function fetchDomAttrsViaCdp(
             autocomplete: attrs.autocomplete,
             placeholder: attrs.placeholder,
             isDownload: 'download' in attrs,
+            hasAriaDescAttr: Boolean(attrs['aria-describedby'] || attrs['aria-description'] || attrs['aria-errormessage']),
             lang: attrs.lang,
             selector,
           } satisfies DomAttrEnrichment,
@@ -357,6 +359,41 @@ async function fetchDomAttrsViaCdp(
   return map
 }
 
+function hasExplicitAriaDescriptionSource(node: CdpAxNode): boolean {
+  const sources = node.description?.sources
+  if (!sources || sources.length === 0)
+    return false
+  return sources.some(s =>
+    !s.superseded
+    && (s.attribute === 'aria-describedby'
+      || s.attribute === 'aria-errormessage'
+      || s.attribute === 'aria-description'
+      || s.type === 'relatedElement'),
+  )
+}
+
+function hasAriaDescriptionSource(node: CdpAxNode): boolean {
+  const sources = node.description?.sources
+  if (!sources || sources.length === 0)
+    return true
+  return hasExplicitAriaDescriptionSource(node)
+}
+
+const TRAILING_SLASH_RE = /\/+$/
+
+function canonicalizeTargetUrl(rawUrl: string, pageUrl?: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed)
+    return ''
+  try {
+    const u = pageUrl ? new URL(trimmed, pageUrl) : new URL(trimmed)
+    return `${u.origin}${u.pathname.replace(TRAILING_SLASH_RE, '') || '/'}${u.search}`
+  }
+  catch {
+    return trimmed.replace(TRAILING_SLASH_RE, '')
+  }
+}
+
 /**
  * Pure parser: convert a raw Chrome CDP `Accessibility.getFullAXTree` node list (plus optional DOM attribute map)
  * into a structured `ExtractedAuditBatch` across all 4 specialist checks.
@@ -364,6 +401,7 @@ async function fetchDomAttrsViaCdp(
 export function extractFromAxTreeNodes(
   nodes: readonly CdpAxNode[],
   domAttrs: ReadonlyMap<number, DomAttrEnrichment> = new Map(),
+  pageUrl?: string,
 ): ExtractedAuditBatch {
   const byId = new Map<string, CdpAxNode>()
   for (const n of nodes)
@@ -419,7 +457,10 @@ export function extractFromAxTreeNodes(
         : rawEnclosing
       const interactive = mappedRole === 'link' || mappedRole === 'button' || mappedRole === 'input' || hasAxInteractiveAncestor(node, byId)
       const explicitAriaLabel = getAriaLabelSource(node)
-      const visibleLabel = explicitAriaLabel ? getVisibleTextFromSources(node) : undefined
+      const hasResolvedChildren = Boolean(node.childIds?.some(cid => byId.has(cid)))
+      const visibleLabel = explicitAriaLabel
+        ? (hasResolvedChildren ? (collectAxText(node.nodeId, byId) || undefined) : getVisibleTextFromSources(node))
+        : undefined
 
       const urlHint = mappedRole === 'input'
         ? [attrs?.name, attrs?.id, attrs?.autocomplete].filter(Boolean).join(' ')
@@ -459,9 +500,12 @@ export function extractFromAxTreeNodes(
       })
     }
 
-    // 3. Head 2 (`aria-description`): AX description or adjacent alert error for invalid form fields
+    // 3. Head 2 (`aria-description`): ARIA descriptions only (skip HTML `title` tooltips like Wikipedia/W3C links).
     const description = normalizeText(String(node.description?.value ?? ''))
-    if (description && accName && (mappedRole === 'input' || rawRole === 'button' || rawRole === 'link')) {
+    const isAriaDescEligible = attrs
+      ? Boolean(attrs.hasAriaDescAttr) || hasExplicitAriaDescriptionSource(node)
+      : (mappedRole === 'input' || ((rawRole === 'button' || rawRole === 'link') && hasAriaDescriptionSource(node)))
+    if (description && accName && isAriaDescEligible) {
       ariaDescriptions.push({
         description,
         fieldLabel: accName,
@@ -523,7 +567,10 @@ export function extractFromAxTreeNodes(
         set = new Set<string>()
         targetSets.set(key, set)
       }
-      set.add(item.context.urlHint || `${item.selector ?? 'el'}#${set.size}`)
+      const target = item.context.urlHint
+        ? canonicalizeTargetUrl(item.context.urlHint, pageUrl)
+        : `${item.selector ?? 'el'}#${set.size}`
+      set.add(target)
     }
   }
   for (const item of accNames) {
@@ -551,7 +598,16 @@ export async function extractFromChromeCdp(cdp: CdpSessionLike): Promise<Extract
   }
 
   const domAttrs = await fetchDomAttrsViaCdp(cdp, relevantBackendIds)
-  return extractFromAxTreeNodes(nodes, domAttrs)
+  let pageUrl: string | undefined
+  try {
+    const doc = await cdp.send('DOM.getDocument', { depth: 0 })
+    if (typeof doc?.root?.documentURL === 'string')
+      pageUrl = doc.root.documentURL
+  }
+  catch {
+    // Ignorable: DOM.getDocument may be unavailable on synthetic CDP sessions.
+  }
+  return extractFromAxTreeNodes(nodes, domAttrs, pageUrl)
 }
 
 /** Audit a live Playwright/Chromium page across all 4 semantic ARIA checks via CDP `Accessibility.getFullAXTree`. */

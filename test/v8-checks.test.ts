@@ -4,7 +4,7 @@ import { extractFromAxTreeNodes } from '../src/chrome.ts'
 import { serializeAccNameForDeep } from '../src/deep.ts'
 import { extractV8RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
 import { extractAllFromHtml } from '../src/html.ts'
-import { auditHtml, auditRules } from '../src/index.ts'
+import { auditAriaLabel, auditHtml, auditPageTitle, auditRules } from '../src/index.ts'
 
 describe('v8 WCAG 3.1.1 page-lang mismatch check', () => {
   const EN_PROSE = 'Welcome to our documentation portal. This guide explains how to configure your project, manage your account settings, and deploy your application with confidence across multiple environments.'
@@ -184,5 +184,80 @@ describe('v8.1 real-web precision & duplicate-input fixes', () => {
     `
     const goodRep = auditHtml(goodForm, { mode: 'rules' })
     expect(goodRep.findings.some(f => f.outcome._tag === 'Flag' && f.outcome.ruleId === 'gpu-a11y/duplicate-input-label')).toBe(false)
+  })
+})
+
+describe('v8.2 live-site Chrome CDP and rule precision fixes', () => {
+  it('allows JS framework brand names in page titles while flagging raw filenames', () => {
+    expect(auditPageTitle('Vue.js - The Progressive JavaScript Framework | Vue.js')._tag).toBe('Pass')
+    expect(auditPageTitle('Next.js by Vercel - The React Framework')._tag).toBe('Pass')
+    expect(auditPageTitle('index.html')._tag).toBe('Flag')
+    expect(auditPageTitle('bundle.js')._tag).toBe('Flag')
+  })
+
+  it('handles X social links, keyboard shortcut hints, compact badges, doubled hover spans, and user handles', () => {
+    expect(auditRules({ role: 'link', accName: 'GitHub on X', context: { urlHint: 'https://x.com/github' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: 'Search', context: { visibleLabel: 'Search Ctrl K' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Nuxt on GitHub', context: { visibleLabel: '61.1K' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Sign in', context: { visibleLabel: 'Sign in Sign in' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'dr_red_dog', context: { urlHint: 'user?id=dr_red_dog' } })._tag).toBe('Pass')
+    expect(auditAriaLabel({ role: 'input', ariaLabel: 'Search the Wayback Machine', placeholderOrHeading: 'Enter URL or keywords' })._tag).toBe('Pass')
+  })
+
+  it('canonicalizes relative vs absolute hrefs, skips HTML title tooltips, and uses StaticText for visibleLabel in Chrome CDP', () => {
+    const domAttrs = new Map([
+      [10, { tag: 'a', href: '/pricing', selector: 'a.nav' }],
+      [11, { tag: 'a', href: 'https://example.com/pricing', selector: 'a.footer' }],
+      [12, { tag: 'a', href: '/wiki/Usability', hasAriaDescAttr: false, selector: 'a.wiki' }],
+      [13, { tag: 'input', hasAriaDescAttr: true, selector: 'input#email' }],
+    ])
+    const batch = extractFromAxTreeNodes([
+      { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Home' }, childIds: ['2', '3', '4', '5', '6'] },
+      { nodeId: '2', parentId: '1', role: { value: 'link' }, name: { value: 'Pricing' }, backendDOMNodeId: 10 },
+      { nodeId: '3', parentId: '1', role: { value: 'link' }, name: { value: 'Pricing' }, backendDOMNodeId: 11 },
+      {
+        nodeId: '4',
+        parentId: '1',
+        role: { value: 'link' },
+        name: { value: 'usability' },
+        description: { value: 'Usability' },
+        backendDOMNodeId: 12,
+      },
+      {
+        nodeId: '5',
+        parentId: '1',
+        role: { value: 'textbox' },
+        name: { value: 'Email' },
+        description: { value: 'Invalid input' },
+        backendDOMNodeId: 13,
+      },
+      {
+        nodeId: '6',
+        parentId: '1',
+        role: { value: 'link' },
+        name: {
+          value: 'Stripe homepage',
+          sources: [
+            { attribute: 'aria-label', value: { value: 'Stripe homepage' } },
+            { type: 'contents', value: { value: 'Stripe logo' } },
+          ],
+        },
+        childIds: ['7'],
+      },
+      { nodeId: '7', parentId: '6', role: { value: 'image' }, name: { value: 'Stripe logo' } },
+    ], domAttrs, 'https://example.com/docs')
+
+    // Relative /pricing and absolute https://example.com/pricing collapse to duplicateCount=1.
+    const pricingLinks = batch.accNames.filter(a => a.accName === 'Pricing')
+    expect(pricingLinks).toHaveLength(2)
+    expect(pricingLinks.every(a => a.context.duplicateCount === 1)).toBe(true)
+
+    // HTML title tooltip on <a> without aria-describedby is skipped; input with aria-describedby is kept.
+    expect(batch.ariaDescriptions).toHaveLength(1)
+    expect(batch.ariaDescriptions[0].fieldLabel).toBe('Email')
+
+    // Link containing only <svg>/<img alt="Stripe logo"> has no visible text label -> visibleLabel is undefined.
+    const stripeLink = batch.accNames.find(a => a.accName === 'Stripe homepage')
+    expect(stripeLink?.context.visibleLabel).toBeUndefined()
   })
 })

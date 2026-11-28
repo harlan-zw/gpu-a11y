@@ -1,0 +1,220 @@
+/**
+ * Evaluate gpu-a11y against the zero-circularity blind Gold Eval (`eval/hard-gold-web.jsonl`).
+ *
+ * Strictly EVAL-ONLY: rows were blindly graded by an independent frontier LLM (`gemini-3.8-flash`)
+ * without seeing any `gpu-a11y` predictions, across live Chrome CDP elements from 23 stratified
+ * public websites and unseen held-out real-web corpus elements disjoint from `eval/real-web-1k.jsonl`.
+ *
+ * Usage:
+ *   node --experimental-strip-types eval/hard-gold-eval.ts [--deep]
+ */
+import type { AuditOutcome, ElementRole } from '../src/types.ts'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createDeepAuditor } from '../src/deep.ts'
+import {
+  auditAccName,
+  auditAriaDescription,
+  auditAriaLabel,
+  auditAriaLive,
+  auditPageTitle,
+  normalizeAccNameInput,
+} from '../src/index.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const DATA_PATH = join(ROOT, 'eval/hard-gold-web.jsonl')
+const DEEP_DIR = '/home/harlan/scratch/accname_deep_v8'
+
+interface HardGoldRow {
+  id: string
+  source: 'live-cdp' | 'heldout-37k'
+  tier?: string
+  site: string
+  head: 'accname' | 'aria-label' | 'aria-description' | 'aria-live' | 'page-title'
+  role: string
+  expectedFail: boolean
+  judgeDefect: string
+  judgeReason: string
+  judgeModel: string
+  accName?: string
+  ariaLabel?: string
+  placeholderOrHeading?: string
+  description?: string
+  fieldLabel?: string
+  text?: string
+  politeness?: 'polite' | 'assertive'
+  context?: Record<string, unknown>
+}
+
+interface Metrics {
+  tp: number
+  fp: number
+  fn: number
+  tn: number
+  rev: number
+}
+
+function emptyMetrics(): Metrics {
+  return { tp: 0, fp: 0, fn: 0, tn: 0, rev: 0 }
+}
+
+function recordMetric(m: Metrics, predFail: boolean, expectedFail: boolean, isReview: boolean): void {
+  if (isReview)
+    m.rev++
+  if (predFail && expectedFail)
+    m.tp++
+  else if (predFail && !expectedFail)
+    m.fp++
+  else if (!predFail && expectedFail)
+    m.fn++
+  else
+    m.tn++
+}
+
+function formatLine(label: string, m: Metrics): string {
+  const n = m.tp + m.fp + m.fn + m.tn
+  const pct = (a: number, b: number): string => (b > 0 ? (a / b * 100).toFixed(2) : '100.00')
+  const p = m.tp + m.fp > 0 ? m.tp / (m.tp + m.fp) : 1
+  const r = m.tp + m.fn > 0 ? m.tp / (m.tp + m.fn) : 1
+  const f1 = p + r > 0 ? (2 * p * r) / (p + r) : 0
+  return `  ${label.padEnd(24)} N=${String(n).padStart(4)} | P=${pct(m.tp, m.tp + m.fp).padStart(6)}% R=${pct(m.tp, m.tp + m.fn).padStart(6)}% F1=${(f1 * 100).toFixed(2).padStart(6)}% FPR=${pct(m.fp, m.fp + m.tn).padStart(5)}% (TP=${m.tp} FP=${m.fp} FN=${m.fn} TN=${m.tn} rev=${m.rev})`
+}
+
+function runLite(r: HardGoldRow): AuditOutcome {
+  if (r.head === 'accname')
+    return auditAccName({ role: r.role as ElementRole, accName: r.accName ?? '', context: r.context })
+  if (r.head === 'aria-label') {
+    const fallbackCtx = typeof r.context?.adjacentVisibleTextNoSelf === 'string' ? r.context.adjacentVisibleTextNoSelf : ''
+    return auditAriaLabel({ role: r.role, ariaLabel: r.ariaLabel ?? r.accName ?? '', placeholderOrHeading: r.placeholderOrHeading ?? fallbackCtx })
+  }
+  if (r.head === 'aria-description') {
+    const fallbackCtx = typeof r.context?.adjacentVisibleTextNoSelf === 'string' ? r.context.adjacentVisibleTextNoSelf : ''
+    return auditAriaDescription({ description: r.description ?? r.accName ?? '', fieldLabel: r.fieldLabel ?? fallbackCtx })
+  }
+  if (r.head === 'aria-live') {
+    const fallbackPol = r.context?.politeness === 'assertive' ? 'assertive' : 'polite'
+    return auditAriaLive({ text: r.text ?? r.accName ?? '', politeness: r.politeness ?? fallbackPol, role: r.role })
+  }
+  return auditPageTitle(r.accName ?? '')
+}
+
+async function main(): Promise<void> {
+  const runDeep = process.argv.includes('--deep')
+  const rows = readFileSync(DATA_PATH, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as HardGoldRow)
+
+  const overall = emptyMetrics()
+  const bySource = new Map<string, Metrics>()
+  const byHead = new Map<string, Metrics>()
+  const byTier = new Map<string, Metrics>()
+  const fps: Array<{ row: HardGoldRow, ruleId: string, defect: string }> = []
+  const fns: HardGoldRow[] = []
+
+  const t0 = performance.now()
+  for (const r of rows) {
+    const o = runLite(r)
+    const predFail = o.status === 'fail'
+    const isRev = o.status === 'review'
+    recordMetric(overall, predFail, r.expectedFail, isRev)
+
+    const sm = bySource.get(r.source) ?? emptyMetrics()
+    recordMetric(sm, predFail, r.expectedFail, isRev)
+    bySource.set(r.source, sm)
+
+    const hm = byHead.get(r.head) ?? emptyMetrics()
+    recordMetric(hm, predFail, r.expectedFail, isRev)
+    byHead.set(r.head, hm)
+
+    if (r.tier) {
+      const tm = byTier.get(r.tier) ?? emptyMetrics()
+      recordMetric(tm, predFail, r.expectedFail, isRev)
+      byTier.set(r.tier, tm)
+    }
+
+    if (predFail && !r.expectedFail)
+      fps.push({ row: r, ruleId: o._tag === 'Flag' ? o.ruleId : '', defect: o.defect })
+    else if (!predFail && r.expectedFail)
+      fns.push(r)
+  }
+  const ms = performance.now() - t0
+
+  console.log('\n================ gpu-a11y HARD-GOLD-WEB (ZERO-CIRCULARITY) ================')
+  console.log(`N=${rows.length} (judge FAIL=${overall.tp + overall.fn}, PASS=${overall.fp + overall.tn}) | ${ms.toFixed(1)} ms (${(ms / rows.length * 50).toFixed(2)} ms / 50 els)`)
+  console.log(formatLine('OVERALL (lite)', overall))
+  console.log('\nBy source:')
+  for (const [k, m] of [...bySource.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+    console.log(formatLine(k, m))
+  console.log('\nBy head:')
+  for (const [k, m] of [...byHead.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+    console.log(formatLine(k, m))
+  if (byTier.size > 0) {
+    console.log('\nBy live site tier:')
+    for (const [k, m] of [...byTier.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+      console.log(formatLine(k, m))
+  }
+
+  if (runDeep) {
+    if (!existsSync(DEEP_DIR)) {
+      console.log(`\nSkipping --deep: weights not found at ${DEEP_DIR}`)
+    }
+    else {
+      const deep = await createDeepAuditor({ modelPath: DEEP_DIR, device: 'cpu', dtype: 'q8' })
+      const accRows = rows.filter(r => r.head === 'accname')
+      const liteAcc = emptyMetrics()
+      const deepAcc = emptyMetrics()
+      let agree = 0
+      const dt0 = performance.now()
+      const deepReport = await deep.auditBatch({
+        accNames: accRows.map(r => normalizeAccNameInput({
+          role: r.role as ElementRole,
+          accName: r.accName ?? '',
+          context: r.context,
+        })),
+        ariaLabels: [],
+        ariaDescriptions: [],
+        ariaLives: [],
+      }, { checks: ['accname'] })
+      const dms = performance.now() - dt0
+
+      for (let i = 0; i < accRows.length; i++) {
+        const r = accRows[i]
+        const lo = runLite(r)
+        const d = deepReport.entries[i].outcome
+        const lp = lo.status === 'fail'
+        const dp = d.status === 'fail'
+        if (lp === dp)
+          agree++
+        recordMetric(liteAcc, lp, r.expectedFail, lo.status === 'review')
+        recordMetric(deepAcc, dp, r.expectedFail, d.status === 'review')
+      }
+
+      console.log(`\n================ LITE vs DEEP (accname N=${accRows.length}, deep=${dms.toFixed(0)} ms) ================`)
+      console.log(formatLine('v8-lite (accname)', liteAcc))
+      console.log(formatLine('v8-deep (accname)', deepAcc))
+      console.log(`  Agreement: ${agree}/${accRows.length} (${(agree / accRows.length * 100).toFixed(2)}%)`)
+    }
+  }
+
+  if (fps.length > 0) {
+    console.log(`\n--- TOP FALSE POSITIVES (lite=FAIL, judge=PASS, n=${fps.length}) ---`)
+    for (const x of fps.slice(0, 15)) {
+      const lbl = x.row.accName ?? x.row.ariaLabel ?? x.row.description ?? x.row.text ?? ''
+      console.log(`  [${x.row.site}:${x.row.head}:${x.row.role}] ${JSON.stringify(lbl.slice(0, 55))} | rule=${x.ruleId} | judge="${x.row.judgeReason}"`)
+    }
+  }
+
+  if (fns.length > 0) {
+    console.log(`\n--- TOP MISSES (lite=PASS, judge=FAIL, n=${fns.length}) ---`)
+    for (const r of fns.slice(0, 15)) {
+      const lbl = r.accName ?? r.ariaLabel ?? r.description ?? r.text ?? ''
+      console.log(`  [${r.site}:${r.head}:${r.role}] ${JSON.stringify(lbl.slice(0, 55))} | judge=${r.judgeDefect}: "${r.judgeReason}"`)
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exitCode = 1
+})
