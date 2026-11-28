@@ -1,7 +1,7 @@
 import type { AccNameInput, AuditOutcome, DefectClass, NormalizedAccNameInput } from './types.ts'
 
 const WS_RE = /\s+/g
-const FILE_EXT_RE = /\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b/i
+const FILE_NAME_RE = /^[^\s<>]+\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)(?:[?#]\S*)?$/i
 const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capture|pxl|mvimg)[_\-\s]?\d{2,}/i
 const DATE_SEQ_RE = /^\d{6,8}[_-]\d{1,4}$/
 const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
@@ -429,7 +429,7 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   }
 
   // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6).
-  if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
+  if (!sample.context.isDownload && (FILE_NAME_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
   // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" and JS/Vue API symbols like "useHead" on docs links/buttons/headings are valid text.

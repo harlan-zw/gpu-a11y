@@ -95,6 +95,12 @@ The run records hashes for the corpus, engine, and weights.
 The diff requires identical corpus hashes and shows additions, removals, status changes, and confidence changes.
 It also reports per-rule and per-head count changes.
 
+Before tagging a release, compare the candidate with the previous release on the sealed corpus.
+Save the diff and review both added and removed findings.
+Run `pnpm eval:web --gate`, `pnpm eval:gold --gate`, and `pnpm eval:10k --gate` to check known cases.
+The corpus diff measures changes in predictions. Use labeled fixtures to verify which changes are regressions.
+Run this check locally before tagging. The npm workflow has no access to the local HTML cache.
+
 The report groups findings by rule, defect, source, role, and normalized text.
 It counts repeated patterns at matching selectors across pages from one site.
 Compare the distinct site counts when looking for cross-site patterns.

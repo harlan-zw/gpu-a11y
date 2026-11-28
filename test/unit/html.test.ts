@@ -3,6 +3,26 @@ import { createAxeSpec } from '../../src/axe.ts'
 import { auditHtml, loadDefaultModelSync } from '../../src/index.ts'
 
 describe('auditHtml & axe adapter', () => {
+  it('keeps descriptive document link text that includes a filename', () => {
+    const report = auditHtml(`
+      <title>Hosting guides</title>
+      <a href="/move-app-to-azure.pdf">Download PDF move-app-to-azure.pdf</a>
+    `)
+    const entry = report.entries.find(entry => entry.input.accName === 'Download PDF move-app-to-azure.pdf')
+    expect(entry?.outcome.status).toBe('pass')
+  })
+
+  it('flags a bare filename as a link name', () => {
+    const report = auditHtml(`
+      <title>Hosting guides</title>
+      <a href="/files/8235.pdf">8235.pdf</a>
+    `, { mode: 'rules' })
+    expect(report.findings.find(entry => entry.input.accName === '8235.pdf')?.outcome).toMatchObject({
+      status: 'fail',
+      ruleId: 'gpu-a11y/filename',
+    })
+  })
+
   it('catches semantic defects in HTML while keeping valid brand links and decorative images clean', () => {
     const html = `
       <header>

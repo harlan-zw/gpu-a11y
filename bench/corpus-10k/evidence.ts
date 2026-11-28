@@ -127,7 +127,7 @@ export function evidenceFrom(html: string): (entry: ElementAuditEntry) => { loca
       ids.set(attrs.id, node)
     if (node.tagName === 'label' && attrs.for && !labels.has(attrs.for))
       labels.set(attrs.for, node)
-    if (node.tagName === 'title')
+    if (!title && node.tagName === 'title' && node.parentNode && 'tagName' in node.parentNode && node.parentNode.tagName === 'head')
       title = node
     if (node.tagName === 'html') {
       htmlElement = node

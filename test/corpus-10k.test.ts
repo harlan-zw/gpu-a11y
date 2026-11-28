@@ -174,7 +174,8 @@ describe('corpus runner', () => {
       await crawlCorpus(db, dir, manifest, { minDelayMs: 0, fetcher: async (url) => {
         if (url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml')
           return new Response(null, { status: 404 })
-        return new Response(home, { headers: { 'content-type': 'text/html' } })
+        const html = home.replace('</body>', '<svg><title>Search icon</title></svg></body>')
+        return new Response(html, { headers: { 'content-type': 'text/html' } })
       } })
       const engine = {
         version: 'fixture',
@@ -202,6 +203,7 @@ describe('corpus runner', () => {
 
       const sample = sampleRun(db, 'before', 300, 'judge')
       const sampleRow = sample.blind[0]!
+      expect(sample.blind.find(row => row.tag === 'title')).toMatchObject({ text: 'Home', page_title: 'Home' })
       expect(sampleRow.url).toMatch(/^https:/)
       expect(sampleRow).not.toHaveProperty('confidence')
       expect(sampleRow).not.toHaveProperty('source')
