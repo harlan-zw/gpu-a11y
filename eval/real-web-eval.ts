@@ -52,6 +52,7 @@ function runRow(r: RealWebRow): AuditOutcome {
 }
 
 function main(): void {
+  const gate = process.argv.includes('--gate')
   const rows = readFileSync(DATA_PATH, 'utf8')
     .split('\n')
     .filter(Boolean)
@@ -116,6 +117,15 @@ function main(): void {
     console.log(`  ${cat.padEnd(28)} N=${String(n).padStart(3)} | P=${cp.padStart(6)}% R=${cr.padStart(6)}% FPR=${cfpr.padStart(5)}% (TP=${s.tp} FP=${s.fp} FN=${s.fn} TN=${s.tn} rev=${s.rev})`)
     for (const ex of s.examples)
       console.log(`    ${ex}`)
+  }
+
+  if (gate) {
+    const f1Pct = f1 * 100
+    const fprPct = fpr * 100
+    const ok = f1Pct >= 98.0 && fprPct <= 1.0
+    console.log(`\nGate Verdict: ${ok ? 'PASS' : 'FAIL'} (F1=${f1Pct.toFixed(2)}% >= 98.0%, FPR=${fprPct.toFixed(2)}% <= 1.0%)`)
+    if (!ok)
+      process.exitCode = 1
   }
 }
 

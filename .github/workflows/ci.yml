@@ -91,3 +91,6 @@ jobs:
           cache: pnpm
       - run: pnpm i
       - run: pnpm test --run
+      - run: pnpm eval:web --gate
+      - run: pnpm eval:gold --gate
+      - run: pnpm eval:10k --gate
