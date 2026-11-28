@@ -125,7 +125,7 @@ export interface HeadMeta {
 }
 
 export interface ModelMeta {
-  format: 'm2v-film-resmlp-int8-v4' | 'm2v-colbert-film-int8-v8'
+  format: 'm2v-film-resmlp-int8-v4' | 'm2v-colbert-film-int8-v8' | 'm2v-colbert-film-int8-v9'
   backbone: string
   sha256: string
   vocabSize: number

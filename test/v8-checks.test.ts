@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { auditPageLang, detectProseLanguage, normalizePrimaryLang } from '../src/checks/page-lang.ts'
 import { extractFromAxTreeNodes } from '../src/chrome.ts'
 import { serializeAccNameForDeep } from '../src/deep.ts'
-import { extractV8RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
+import { extractV8RuleFeatures, extractV9RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
 import { extractAllFromHtml } from '../src/html.ts'
-import { auditAriaLabel, auditAriaLive, auditHtml, auditPageTitle, auditRules } from '../src/index.ts'
+import { auditAccName, auditAriaLabel, auditAriaLive, auditHtml, auditPageTitle, auditRules, loadDefaultModelSync } from '../src/index.ts'
 
 describe('v8 WCAG 3.1.1 page-lang mismatch check', () => {
   const EN_PROSE = 'Welcome to our documentation portal. This guide explains how to configure your project, manage your account settings, and deploy your application with confidence across multiple environments.'
@@ -292,5 +292,64 @@ describe('v8.2 live-site Chrome CDP and rule precision fixes', () => {
     const batch = extractAllFromHtml(malformed)
     expect(performance.now() - t0).toBeLessThan(100)
     expect(batch).toBeDefined()
+  })
+})
+
+describe('v9 7-class accname model and 40-dim arbiter features', () => {
+  it('extracts 40 v9 rule features with entity decoding, comma-badge exemptions, and uppercase snake_case detection', () => {
+    const codeRf = extractV9RuleFeatures({
+      role: 'heading',
+      primaryText: 'TPL_SIDE_BAR',
+    })
+    expect(codeRf.length).toBe(40)
+    expect(codeRf[32]).toBe(1) // softCodeId matches UPPER_SNAKE
+
+    const badgeRf = extractV9RuleFeatures({
+      role: 'button',
+      primaryText: '2338 Likes. Like',
+      context: { visibleLabel: '2,338' },
+    })
+    expect(badgeRf[33]).toBe(0) // comma-formatted numeric badge is not a label-in-name mismatch
+
+    const entityRf = extractV9RuleFeatures({
+      role: 'button',
+      primaryText: 'Submit',
+      context: { visibleLabel: '&gt;&gt; ** Submit ** &lt;&lt;' },
+    })
+    expect(entityRf[33]).toBe(0) // HTML entities decoded cleanly
+  })
+
+  it('predicts filename-or-code and ambiguous-in-context standalone in model-only mode without deterministic rules', () => {
+    const loaded = loadDefaultModelSync()
+    expect(loaded._tag).toBe('Ok')
+    if (loaded._tag !== 'Ok')
+      return
+    expect(loaded.value.meta.format).toBe('m2v-colbert-film-int8-v9')
+    expect(loaded.value.meta.heads.accname.classes).toContain('filename-or-code')
+    expect(loaded.value.meta.heads.accname.classes).toContain('ambiguous-in-context')
+
+    const fileRes = auditAccName({ role: 'img', accName: 'IMG_4821.jpg' }, { mode: 'model' })
+    expect(fileRes._tag).toBe('Flag')
+    if (fileRes._tag === 'Flag') {
+      expect(fileRes.source).toBe('model')
+      expect(fileRes.defect).toBe('filename-or-code')
+    }
+
+    const ambRes = auditAccName({ role: 'link', accName: 'Read more', context: { urlHint: '/blog/post-1', interactive: true, duplicateCount: 4 } }, { mode: 'model' })
+    expect(ambRes._tag).toBe('Flag')
+    if (ambRes._tag === 'Flag') {
+      expect(ambRes.source).toBe('model')
+      expect(ambRes.defect).toBe('ambiguous-in-context')
+    }
+
+    const linRes = auditAccName({ role: 'button', accName: 'Close dialog', context: { visibleLabel: 'Submit', interactive: true } }, { mode: 'model' })
+    expect(linRes._tag).toBe('Flag')
+    if (linRes._tag === 'Flag') {
+      expect(linRes.source).toBe('model')
+      expect(linRes.defect).toBe('ambiguous-in-context')
+    }
+
+    const cleanRes = auditAccName({ role: 'link', accName: 'Pricing', context: { urlHint: '/pricing', interactive: true } }, { mode: 'model' })
+    expect(cleanRes._tag).toBe('Pass')
   })
 })

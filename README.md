@@ -1,20 +1,34 @@
-# gpu-a11y
+<h1>gpu-a11y</h1>
 
-> Catch the accessibility bugs `axe-core` misses, locally in milliseconds.
+[![npm version](https://img.shields.io/npm/v/gpu-a11y?color=yellow)](https://npmjs.com/package/gpu-a11y)
+[![license](https://img.shields.io/github/license/harlan-zw/gpu-a11y?color=yellow)](https://github.com/harlan-zw/gpu-a11y/blob/main/LICENSE)
 
-`axe-core` checks structure: does an `<img>` have `alt`, does a `<button>` have a name. It passes bad semantics like `alt="IMG_4821.jpg"`, `aria-label="magnifying glass icon"`, `<a href="/privacy">Terms of Service</a>`, `<nav aria-label="Main navigation">`, and `role="alert"` cookie banners.
+> 🔍 Catch the semantic accessibility bugs `axe-core` misses, locally in milliseconds.
 
-`gpu-a11y` runs a 1.4 MB local model on CPU in ~5 ms per page (optional WebGPU deep mode), with zero API keys and zero cloud calls.
+<p align="center">
+<table>
+<tbody>
+<td align="center">
+<sub>Made possible by my <a href="https://github.com/sponsors/harlan-zw">Sponsor Program 💖</a><br> Follow me <a href="https://twitter.com/harlan_zw">@harlan_zw</a> 🐦 • Join <a href="https://discord.gg/275MBUBvgP">Discord</a> for help</sub><br>
+</td>
+</tbody>
+</table>
+</p>
+
+`axe-core` checks structure: does an `<img>` have `alt`, does a `<button>` have a name.
+It passes broken semantics like `alt="IMG_4821.jpg"`, `aria-label="magnifying glass icon"`, `<a href="/privacy">Terms of Service</a>`, `<nav aria-label="Main navigation">`, and `role="alert"` cookie banners.
+
+`gpu-a11y` runs a 1.4 MB local int8 model on CPU in ~5 ms per page (optional WebGPU deep mode), with zero API keys and zero cloud calls.
 
 ## Features
 
-- 🔍 **Catches semantic bugs:** Bad alt text, icon descriptions, link/URL mismatches, role echoes, vague errors, and abusive `role="alert"` banners.
-- ⚡ **~5 ms per page, 100% local:** 1.4 MB model on CPU by default. Zero API keys, zero cloud calls.
-- 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (110x faster than WASM).
-- 🛡️ **Zero-noise defaults:** Under 0.5% FPR on W3C ARIA Practices and Cognium safe suites.
-- 🌐 **10,000+ real sites:** Trained on 10,035 Tranco websites and scored on 10,081 separate held-out sites (1.35M elements) with MIT/Apache-2.0 data.
-- 🧩 **Works everywhere:** CLI (`--ci`, `--sarif`), ESLint, Oxlint, Playwright/Chrome CDP, and `axe-core`.
-- 🌍 **16-language checks:** Catches `<html lang>` mismatches against actual page prose.
+- 🔍 **Semantic defect coverage:** Catches bad alt text, visual icon descriptions, link/URL mismatches, ARIA role echoes, vague error messages, and abusive `role="alert"` banners.
+- ⚡ **5 ms per page, 100% local:** 1.43 MB gzipped int8 model on CPU by default (`4.73 ms` p50 per 50 elements), with zero network calls.
+- 📈 **Beats 27B zero-shot LLMs on blind web evals:** `89.0%` vs `65.2%` F1 on unseen Tranco domains (`22,000x` faster, `5.4x` lower calibration error).
+- 🛡️ **Zero-noise defaults:** `0.40%` FPR on W3C ARIA Practices (`2 / 498`) and `0.11%` FPR on Cognium safe suites (`1 / 946`).
+- 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (`0.90 ms/el` on AMD RDNA-4 WebGPU, `110x` faster than WASM; requires local `GPU_A11Y_MODEL_PATH`).
+- 🧩 **Works everywhere:** Unix-pipe CLI (`--json`, `--ci`, `--sarif`), ESLint 9+, Oxlint, Playwright/Chrome CDP, and `axe-core`.
+- 🌍 **16-language page check:** Flags `<html lang>` mismatches against actual page prose.
 
 ## Install
 
@@ -26,7 +40,7 @@ pnpm add -D gpu-a11y
 
 ### CLI
 
-Pipe any page or local HTML into `gpu-a11y`, or pass files and directories:
+Pipe any URL or local HTML file into `gpu-a11y`, or pass files and directories:
 
 ```bash
 curl -sL https://example.com | pnpm exec gpu-a11y
@@ -58,7 +72,19 @@ const report = auditHtml(`
 console.log(report.failed) // 1
 ```
 
-### ESLint 9+ (Vue SFC + JSX/TSX)
+### Live Chrome / Playwright (`gpu-a11y/chrome`)
+
+Reads Chrome's computed W3C Accessibility Tree (`Accessibility.getFullAXTree`), table `<th>` headers, and page duplicate counts:
+
+```ts
+import { auditPage } from 'gpu-a11y/chrome'
+
+const report = await auditPage(page)
+console.log(report.failed, report.findings)
+```
+
+<details>
+<summary><b>ESLint 9+ (Vue SFC + JSX/TSX)</b></summary>
 
 ```ts
 import { gpuA11yEslint } from 'gpu-a11y/eslint'
@@ -68,7 +94,10 @@ export default [
 ]
 ```
 
-### Oxlint (JSX/TSX)
+</details>
+
+<details>
+<summary><b>Oxlint (JSX/TSX)</b></summary>
 
 ```json
 {
@@ -82,20 +111,27 @@ export default [
 }
 ```
 
-### Live Chrome / Playwright (`gpu-a11y/chrome`)
+</details>
 
-Reads Chrome's computed W3C Accessibility Tree (`Accessibility.getFullAXTree`), table `<th>` headers, and page duplicate counts:
+<details>
+<summary><b>axe-core add-on</b></summary>
 
 ```ts
-import { auditPage } from 'gpu-a11y/chrome'
+import axe from 'axe-core'
+import { loadDefaultModelSync } from 'gpu-a11y'
+import { createAxeSpec } from 'gpu-a11y/axe'
 
-const report = await auditPage(page)
-console.log(report.failed, report.findings)
+const loaded = loadDefaultModelSync()
+if (loaded._tag === 'Ok')
+  axe.configure(createAxeSpec({ model: loaded.value }))
 ```
 
-### Tier-2 Deep WebGPU Cascade (`gpu-a11y/deep`)
+</details>
 
-Runs solved `lite` specialists (`aria-label`, `aria-description`, `aria-live`) in under 5 ms and escalates unresolved `accname` nodes to a dedicated ONNX cross-encoder via optional peer `@huggingface/transformers`. Defaults to native `fp16` on WebGPU (`0.90 ms/el` on AMD RDNA-4 Chrome) and `MatMul-q8` on CPU/WASM, with pinned SHA-256 verification and local caching in `~/.cache/gpu-a11y/<rev>/`:
+<details>
+<summary><b>Tier-2 Deep WebGPU Cascade (<code>gpu-a11y/deep</code>)</b></summary>
+
+Runs `lite` specialists (`aria-label`, `aria-description`, `aria-live`) in under 5 ms and escalates unresolved `accname` nodes to a dedicated local ONNX cross-encoder via optional peer `@huggingface/transformers` (set `GPU_A11Y_MODEL_PATH` to your local ONNX export). Defaults to native `fp16` on WebGPU (`0.90 ms/el` on AMD RDNA-4 Chrome) and `MatMul-q8` on CPU/WASM, with pinned SHA-256 verification and local caching in `~/.cache/gpu-a11y/<rev>/`:
 
 ```ts
 import { createDeepAuditor } from 'gpu-a11y/deep'
@@ -108,19 +144,10 @@ const auditor = await createDeepAuditor({
 const report = await auditor.auditPage(page)
 ```
 
-### axe-core add-on
+</details>
 
-```ts
-import axe from 'axe-core'
-import { loadDefaultModelSync } from 'gpu-a11y'
-import { createAxeSpec } from 'gpu-a11y/axe'
-
-const loaded = loadDefaultModelSync()
-if (loaded._tag === 'Ok')
-  axe.configure(createAxeSpec({ model: loaded.value }))
-```
-
-### Browser & optional WebGPU
+<details>
+<summary><b>Browser &amp; optional WebGPU (<code>gpu-a11y/browser</code>)</b></summary>
 
 ```ts
 import { createWebGpuAuditor, loadModelFromUrl } from 'gpu-a11y/browser'
@@ -133,27 +160,44 @@ if (loaded._tag === 'Ok' && loaded.value.backend === 'webgpu') {
 }
 ```
 
-## Verified v8.3 benchmarks
+</details>
 
-Scored by `pnpm eval` (`eval/run-eval.ts`), `pnpm eval:web` (`eval/real-web-1k.jsonl`, 1,000 held-out elements across 137 sites), `pnpm eval:gold` (`eval/hard-gold-web.jsonl`, 1,089 blindly-graded elements across 23 live Chrome CDP sites + held-out corpora), `pnpm eval:10k` (`eval/tranco-10k-gold.jsonl`, 1,200 untouched blindly-graded elements across 1,111 held-out Tranco domains), and a full **20,116-site Common Crawl `CC-MAIN-2026-47` ∩ Tranco Top-1M split** (`10,035` train / `10,081` strictly held-out eval, `1,345,092` eval DOM elements audited in `158.1 s` CPU = `8,507 els/s`):
+## Benchmarks (`v9.0-lite`)
 
-| Metric | `v8.3-lite` (CPU, 1.43 MB gz ColBERT) | `v8-deep` (`bge-small-en-v1.5` ONNX `fp16`, th=0.85) |
+All training splits and eval suites enforce strict 0% domain overlap (`10,035` Tranco train domains vs `10,081` held-out eval domains; 100% MIT, Apache-2.0, CC-BY-4.0, and CC0-1.0 training sources).
+Blind eval labels were audited on a 200-item stratified English sample by an independent cross-vendor judge (Codex): `89.5%` agreement, Cohen's $\kappa = 0.79$.
+
+### Head-to-head vs zero-shot LLMs (English OOD, 1,000-resample 95% CI)
+
+Reproducible via `pnpm eval:ml`:
+
+| System | Size / Hardware | `Tranco-10k Gold` (`N=877`, 1,111 domains) | `Hard-Gold-Web` (`N=1,078`, 23 CDP + held-out) | `ECE(15)` (Hard-Gold) | Latency / el |
+| --- | --- | --- | --- | --- | --- |
+| **`gpu-a11y v9.0-lite` (hybrid)** | **1.43 MB gz (CPU)** | **89.0% F1** `[86.0, 91.6]` · 6.41% FPR | **85.5% F1** `[81.0, 89.5]` · 2.63% FPR | **0.0269** | **0.09 to 0.12 ms** |
+| `gpu-a11y` (rules only) | deterministic (CPU) | 88.2% F1 `[85.2, 90.9]` · 6.41% FPR | 82.8% F1 `[77.9, 87.0]` · 2.30% FPR | 0.1096 | 0.01 ms |
+| `gpu-a11y v9.0-lite` (model only, 0 rules) | 1.43 MB gz (CPU) | 61.2% F1 `[55.9, 66.7]` · 2.60% FPR | **64.2% F1** `[57.4, 70.9]` · **1.75% FPR** | 0.0540 | 0.28 ms |
+| `Qwen3.5-9B` (zero-shot) | 6.6 GB (RDNA-4 GPU) | 62.1% F1 `[57.0, 67.0]` · 11.96% FPR | 43.8% F1 `[36.7, 50.6]` · 8.00% FPR | 0.1596 | 810 to 817 ms |
+| `Qwen3.6-27B` (zero-shot) | 17.4 GB (RDNA-4 GPU) | 65.2% F1 `[60.4, 70.2]` · 6.41% FPR | 51.9% F1 `[44.8, 58.9]` · 4.93% FPR | 0.1271 | 1,678 to 2,217 ms |
+
+### Full suite scorecard (`pnpm eval --gate`, `eval:web`, `eval:gold`, `eval:10k`)
+
+| Suite | `v9.0-lite` (CPU, 1.43 MB gz) | Target / Notes |
 | --- | --- | --- |
-| Live Chrome WebGPU (AMD RDNA-4, 200 els) | 0.19 ms / el (`200/200` exact parity) | **0.90 ms / el** (`180.4 ms` / 200 els, **110.9x** vs WASM) |
-| CPU runtime speed | 4.5–5.2 ms p50 per 50 els (`8,507 els/s` across 10,081 sites) | 7.19 ms / el CPU ONNX, 320 ms load |
-| Weight size & parity | 1,430.2 KB gz (`8.97e-7` int8 logit diff, `ECE=0.0775`) | 64.0 MB `fp16` / 66.4 MB `q8` |
-| `wcag:AA` `accname` (166 rows) | **100.0% P / 78.2% R / 87.8% F1 / 0.00% FPR** | **98.6% P / 87.2% R / 92.5% F1 / 1.14% FPR** |
-| `brand-and-context-traps` (46 rows) | **100.0% P / 85.2% R / 92.0% F1 / 0.00% FPR** | **100.0% P / 96.3% R / 98.1% F1 / 0.00% FPR** |
-| `short-action-buttons` (36 rows) | **0.00% FPR (0 / 36)** | 2.78% FPR (1 / 36) |
-| `aria-label` / `aria-description` / `aria-live` | **99.1% / 100.0% / 99.0% F1** | uses `lite` |
-| External Zero-FPR: `w3c/aria-practices #ex1` | **0.40% FPR (2 / 498)** | 0.44% FPR (2 / 452) |
-| External Zero-FPR: `cognium/a11y-bench` safe | **0.21% FPR (2 / 946)** | **0.00% FPR (0 / 933)** |
-| Real-web 1,000-row benchmark (`pnpm eval:web`, 137 sites) | **99.2% P / 99.6% R / 99.4% F1 / 0.27% FPR** | held-out reference |
-| Blind `Hard-Gold-Web` (`pnpm eval:gold`, N=1,089) | **86.5% P / 82.9% R / 84.7% F1 / 2.39% FPR** | `accname`: 71.9% F1 (`v8.2` baseline) |
-| Untouched `Tranco-10k Gold v2` (`pnpm eval:10k`, 1,111 domains, N=1,200) | **86.9% P / 89.3% R / 88.1% F1** (`0` neural `accname` FPs) | n/a |
-| Held-out 10,081 Tranco sites (`1,345,092` elements) | **158.1 s CPU (`8,507 els/s`)**, `78.8%` of sites flagged | n/a |
+| Weight size & int8 parity | `1,433.9 KB` gz (`1.24e-6` logit diff) | `<= 5,120 KB`, `< 1e-3` |
+| CPU speed (50 elements) | `4.73 ms` p50 / `5.70 ms` p95 | `<= 100 ms` p95 |
+| Live Chrome WebGPU (AMD RDNA-4, 200 els) | `0.23 ms/el` (`200/200` exact parity, `maxConfDiff=0`) | `eval/webgpu-bench.mjs` |
+| Calibration (`eval_accname`) | `ECE(15)=0.0775` · `Recall@1%FPR=80.77%` | `<= 0.08`, `>= 50%` |
+| `wcag:AA` `accname` (`N=166`) | **100.0% P / 78.2% R / 87.8% F1 / 0.00% FPR** | `0` FPs |
+| `brand-and-context-traps` (`N=46`) | **100.0% P / 85.2% R / 92.0% F1 / 0.00% FPR** | `>= 92%` F1, `0%` FPR |
+| `short-action-buttons` (`N=36`) | **0.00% FPR (0 / 36)** | `0%` FPR |
+| `aria-label` / `aria-description` / `aria-live` | **100.0% / 97.9% / 100.0% F1** | `0% / 0% / 0%` FPR |
+| External `w3c/aria-practices #ex1` (`498` els) | **0.40% FPR (2 / 498)** | `<= 1.0%` FPR |
+| External `cognium/a11y-bench` safe (`946` els) | **0.11% FPR (1 / 946)** | `<= 1.0%` FPR |
+| Held-out `real-web-1k` (`137` sites, `N=1,000`) | **99.6% P / 99.6% R / 99.6% F1 / 0.13% FPR** | `1` FP, `1` FN |
+| Blind `Hard-Gold-Web` (all scripts, `N=1,089`) | **85.8% P / 85.3% R / 85.6% F1 / 2.61% FPR** | 23 live CDP + held-out |
+| Untouched `Tranco-10k Gold v2` (all scripts, `N=1,200`) | **88.1% P / 89.5% R / 88.6% F1 / 5.31% FPR** | 1,111 unseen domains |
 
-See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details and dataset licensing.
+See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details, per-head calibration, and dataset licensing.
 
 ## License
 

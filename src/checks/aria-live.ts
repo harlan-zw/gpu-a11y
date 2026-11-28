@@ -49,7 +49,43 @@ const BARE_NUMBER_RE = /^\d+(?:[.,]\d+)?%?$/
 const WS_SPLIT_RE = /\s+/
 
 /** Genuine error/failure/outage/expiry cues where `role="alert"` / `aria-live="assertive"` is legitimate. */
-const LEGITIMATE_ALERT_RE = /\b(?:error|failed|failure|unavailable|offline|expired|expires|declined|denied|revoked|unrecognized|unable|cannot|couldn't|could not|timed out|timeout|aborted|disconnected|lost connection|critical|warning|invalid|blocked)\b/i
+const LEGITIMATE_ALERT_RE = /\b(?:error|failed|failure|unavailable|offline|expired|expires|declined|denied|revoked|unrecognized|unable|cannot|couldn't|could not|does not match|rate limit|quota|timed out|timeout|aborted|disconnected|lost connection|critical|warning|invalid|blocked)\b/i
+
+/** Generic fillers/pronouns that do NOT supply a concrete subject in terse polite status updates. */
+const VAGUE_STATUS_SUBJECTS = new Set([
+  'please',
+  'now',
+  'just',
+  'successfully',
+  'loading',
+  'saving',
+  'updating',
+  'processing',
+  'working',
+  'waiting',
+  'item',
+  'items',
+  'status',
+  'state',
+  'update',
+  'updated',
+  'saved',
+  'done',
+  'complete',
+  'completed',
+  'something',
+  'nothing',
+  'there',
+  'here',
+  'it',
+  'this',
+  'that',
+  'all',
+  'changes',
+  'action',
+  'operation',
+  'request',
+])
 
 /** High-precision deterministic rules for `aria-live` announcements (Layer 1). */
 export function auditAriaLiveRules(input: AriaLiveInput): AuditOutcome {
@@ -147,13 +183,16 @@ export function auditAriaLiveWithModel(
     }
   }
 
-  // Guard: multi-word polite announcements with a subject (e.g. "Link copied", "Image 1 out of 1.") are valid polite status updates.
+  // Guard: multi-word polite announcements with a concrete subject (e.g. "Link copied", "Image 1 out of 1.") are valid polite status updates.
+  const normWords = normalizeText(input.text).split(WS_SPLIT_RE)
+  const firstWord = (normWords[0] ?? '').replace(LEADING_SYMBOL_RE, '').replace(TRAILING_PUNCT_RE, '').toLowerCase()
+  const hasConcreteSubject = Boolean(firstWord) && !VAGUE_STATUS_SUBJECTS.has(firstWord) && !CONTEXT_FREE_STATUS_WORDS.has(firstWord)
   if (
     outcome._tag === 'Flag'
     && outcome.defect === 'context-free-status'
     && input.politeness === 'polite'
-    && outcome.confidence < 0.92
     && wordCount >= 2
+    && (outcome.confidence < 0.92 || hasConcreteSubject)
   ) {
     return {
       _tag: 'Pass',

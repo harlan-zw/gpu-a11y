@@ -76,7 +76,7 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(auditAccName({ role: 'img', accName: 'undefined logo' }).status).toBe('fail')
     expect(auditAccName({ role: 'img', accName: '[object Object]' }).status).toBe('fail')
     expect(auditAccName({ role: 'img', accName: 'short description' }).status).toBe('fail')
-    expect(auditAccName({ role: 'link', accName: 'null' }).status).toBe('pass')
+    expect(auditAccName({ role: 'link', accName: 'null', context: { urlHint: '/docs/js/null', adjacentVisibleTextNoSelf: 'JavaScript primitive values: null, undefined, boolean' } }).status).toBe('pass')
     // 5. Polite aria-live toasts never trigger assertive-abuse; Wikipedia footnote aria-labels pass
     expect(auditAriaLive({ text: 'Link copied', politeness: 'polite', role: 'status' }).status).toBe('pass')
     expect(auditAriaLive({ text: 'Image 1 out of 1.', politeness: 'polite', role: 'status' }).status).toBe('pass')

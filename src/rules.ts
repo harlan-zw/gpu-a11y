@@ -407,6 +407,9 @@ function flag(
   return { _tag: 'Flag', status, defect, confidence, reason, ruleId, source: 'rule' }
 }
 
+/** Soft heuristic rules optionally delegated to a v9 neural arbiter in hybrid mode (empty by default so deterministic high-precision rules retain full recall). */
+export const SOFT_ARBITER_RULES: ReadonlySet<string> = new Set()
+
 /** High-precision deterministic DOM accessible-name rules (Layer 1). */
 export function auditRules(rawInput: AccNameInput): AuditOutcome {
   const sample = normalizeAccNameInput(rawInput)
