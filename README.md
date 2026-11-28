@@ -23,10 +23,10 @@ It passes broken semantics like `alt="IMG_4821.jpg"`, `aria-label="magnifying gl
 ## Features
 
 - 🔍 **Semantic defect coverage:** Catches bad alt text, visual icon descriptions, link/URL mismatches, ARIA role echoes, vague error messages, and abusive `role="alert"` banners.
-- ⚡ **5 ms per page, 100% local:** 1.43 MB gzipped int8 model on CPU by default (`8,500+ els/s`), with zero network calls.
-- 📈 **Beats 27B zero-shot LLMs on blind web evals:** `89.0%` vs `65.3%` F1 on unseen Tranco domains (`22,000x` faster, `5.4x` lower calibration error).
+- ⚡ **5 ms per page, 100% local:** 1.43 MB gzipped int8 model on CPU by default (`4.73 ms` p50 per 50 elements), with zero network calls.
+- 📈 **Beats 27B zero-shot LLMs on blind web evals:** `89.0%` vs `65.2%` F1 on unseen Tranco domains (`22,000x` faster, `5.4x` lower calibration error).
 - 🛡️ **Zero-noise defaults:** `0.40%` FPR on W3C ARIA Practices (`2 / 498`) and `0.11%` FPR on Cognium safe suites (`1 / 946`).
-- 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (`0.90 ms/el` on WebGPU, `110x` faster than WASM).
+- 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (`0.90 ms/el` on AMD RDNA-4 WebGPU, `110x` faster than WASM; requires local `GPU_A11Y_MODEL_PATH`).
 - 🧩 **Works everywhere:** Unix-pipe CLI (`--json`, `--ci`, `--sarif`), ESLint 9+, Oxlint, Playwright/Chrome CDP, and `axe-core`.
 - 🌍 **16-language page check:** Flags `<html lang>` mismatches against actual page prose.
 
@@ -131,7 +131,7 @@ if (loaded._tag === 'Ok')
 <details>
 <summary><b>Tier-2 Deep WebGPU Cascade (<code>gpu-a11y/deep</code>)</b></summary>
 
-Runs `lite` specialists (`aria-label`, `aria-description`, `aria-live`) in under 5 ms and escalates unresolved `accname` nodes to a dedicated ONNX cross-encoder via optional peer `@huggingface/transformers`. Defaults to native `fp16` on WebGPU (`0.90 ms/el` on AMD RDNA-4 Chrome) and `MatMul-q8` on CPU/WASM, with pinned SHA-256 verification and local caching in `~/.cache/gpu-a11y/<rev>/`:
+Runs `lite` specialists (`aria-label`, `aria-description`, `aria-live`) in under 5 ms and escalates unresolved `accname` nodes to a dedicated local ONNX cross-encoder via optional peer `@huggingface/transformers` (set `GPU_A11Y_MODEL_PATH` to your local ONNX export). Defaults to native `fp16` on WebGPU (`0.90 ms/el` on AMD RDNA-4 Chrome) and `MatMul-q8` on CPU/WASM, with pinned SHA-256 verification and local caching in `~/.cache/gpu-a11y/<rev>/`:
 
 ```ts
 import { createDeepAuditor } from 'gpu-a11y/deep'
@@ -185,6 +185,7 @@ Reproducible via `pnpm eval:ml`:
 | --- | --- | --- |
 | Weight size & int8 parity | `1,433.9 KB` gz (`1.24e-6` logit diff) | `<= 5,120 KB`, `< 1e-3` |
 | CPU speed (50 elements) | `4.73 ms` p50 / `5.70 ms` p95 | `<= 100 ms` p95 |
+| Live Chrome WebGPU (AMD RDNA-4, 200 els) | `0.23 ms/el` (`200/200` exact parity, `maxConfDiff=0`) | `eval/webgpu-bench.mjs` |
 | Calibration (`eval_accname`) | `ECE(15)=0.0775` · `Recall@1%FPR=80.77%` | `<= 0.08`, `>= 50%` |
 | `wcag:AA` `accname` (`N=166`) | **100.0% P / 78.2% R / 87.8% F1 / 0.00% FPR** | `0` FPs |
 | `brand-and-context-traps` (`N=46`) | **100.0% P / 85.2% R / 92.0% F1 / 0.00% FPR** | `>= 92%` F1, `0%` FPR |

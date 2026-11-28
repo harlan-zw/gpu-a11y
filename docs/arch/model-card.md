@@ -10,7 +10,7 @@
 - Payload size: `1,645.9 KB` raw, `1,433.9 KB` gzipped (`weights/gpu_a11y_v8_int8.bin` + `weights/meta_v8.json`)
 - Int8 parity: `1.24e-6` max logit diff against PyTorch int8-dequantized fixtures (`weights/parity_v8.json`)
 - Calibration: `ECE(15)=0.0775` (`eval_accname`), `0.0269` (`Hard-Gold-Web`), `0.0369` (`Tranco-10k Gold`), `Recall@1%FPR=80.77%`
-- Speed: `4.73 ms` p50 (`5.70 ms` p95) per 50 elements on CPU (`0.09 to 0.12 ms/el` hybrid, `0.28 ms/el` model-only)
+- Speed: `4.73 ms` p50 (`5.70 ms` p95) per 50 elements on CPU (`0.09 to 0.12 ms/el` hybrid, `0.28 ms/el` model-only); `0.23 ms/el` live Chrome WebGPU (`200/200` exact parity, `maxConfDiff=0`, AMD RDNA-4)
 
 ## Architecture
 

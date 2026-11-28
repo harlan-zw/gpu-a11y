@@ -1,7 +1,7 @@
 {
   "name": "gpu-a11y",
   "type": "module",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "packageManager": "pnpm@10.32.1",
   "description": "Local semantic accessibility auditor. 1.4 MB gzipped int8 ColBERT model, ~5 ms / 50 elements on CPU, optional WebGPU.",
   "author": {
