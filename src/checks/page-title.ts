@@ -42,7 +42,8 @@ const GENERIC_PAGE_TITLES = new Set([
   'default',
 ])
 
-const RAW_FILE_TITLE_RE = /\.(?:html?|php|aspx?|jsp|jsx?|tsx?|vue|md)$/i
+const RAW_FILE_TITLE_RE = /^\S+\.(?:html?|php|aspx?|jsp|jsx?|tsx?|vue|md)$/i
+const JS_BRAND_TITLE_RE = /^(?:vue|nuxt|next|node|react|three|d3|chart|alpine|solid|p5|reveal|ember|express|nest|hono|elysia)\.js$/i
 const RAW_URL_TITLE_RE = /^(?:https?:\/\/|www\.)\S+$/i
 const TRAILING_PUNCT_RE = /[.!]+$/
 
@@ -74,7 +75,7 @@ export function auditPageTitle(rawTitle: string): AuditOutcome {
     }
   }
 
-  if (RAW_FILE_TITLE_RE.test(title) || RAW_URL_TITLE_RE.test(title)) {
+  if ((RAW_FILE_TITLE_RE.test(title) && !JS_BRAND_TITLE_RE.test(title)) || RAW_URL_TITLE_RE.test(title)) {
     return {
       _tag: 'Flag',
       status: 'fail',

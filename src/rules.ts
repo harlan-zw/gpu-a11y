@@ -12,6 +12,8 @@ const IMG_TEMPLATE_LEAK_RE = /\b(?:undefined|null|nan)\s+(?:logo|avatar|icon|ima
 const COMPACT_METRIC_RE = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
 const BARE_NUMERIC_BADGE_RE = /^\d{1,3}$/
 const KEYBOARD_HINT_RE = /\b(?:press|use)\s+(?:the\s+)?(?:enter|space|escape|esc|tab|arrow|up|down|left|right)\b/i
+const KBD_SHORTCUT_SUFFIX_RE = /\s+(?:ctrl|cmd|command|meta|alt|shift|[⌘⌃⌥])(?:\s*\+\s*|\s+)[a-z0-9/]$/i
+const USER_PROFILE_URL_RE = /(?:^|\/)(?:user\?id=|users?\/|u\/|@|profile\/)/i
 const DIGIT_COMMA_RE = /(\d),(\d)/g
 const AMPERSAND_RE = /\s*&\s*/g
 const LEADING_LETTER_RE = /^\p{L}/u
@@ -159,7 +161,7 @@ const SOCIAL_HOST_PATTERNS: ReadonlyArray<readonly [SocialLinkSlot, RegExp]> = [
 const SOCIAL_TEXT_PATTERNS: ReadonlyArray<readonly [SocialLinkSlot, RegExp]> = [
   ['github', /\bgithub\b/i],
   ['linkedin', /\blinkedin\b/i],
-  ['twitter', /\b(?:twitter|x\.com)\b/i],
+  ['twitter', /\b(?:twitter|x\.com)\b|\bon\s+x\b/i],
   ['youtube', /\byoutube\b/i],
   ['instagram', /\binstagram\b/i],
   ['facebook', /\bfacebook\b/i],
@@ -333,19 +335,33 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
   }
 }
 
+function deduplicateDoubledLabel(s: string): string {
+  const words = s.split(' ')
+  if (words.length >= 2 && words.length % 2 === 0) {
+    const half = words.length / 2
+    const first = words.slice(0, half).join(' ')
+    const second = words.slice(half).join(' ')
+    if (first === second)
+      return first
+  }
+  return s
+}
+
 function normalizeForLabelInName(input: string, stripParenHints = false): string {
   let s = input
     .replace(SOFT_HYPHEN_CTRL_RE, '')
     .replace(HTML_ENTITY_RE, ' ')
+    .replace(KBD_SHORTCUT_SUFFIX_RE, '')
     .replace(DIGIT_COMMA_RE, '$1$2')
     .replace(AMPERSAND_RE, ' and ')
   if (stripParenHints)
     s = s.replace(PAREN_HINT_RE, ' ')
-  return s
+  const clean = s
     .toLowerCase()
     .replace(NON_ALNUM_RE, ' ')
     .replace(WS_RE, ' ')
     .trim()
+  return deduplicateDoubledLabel(clean)
 }
 
 function isContiguousWordMatch(haystack: string, needle: string): boolean {
@@ -384,8 +400,9 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
-  // Hyphenated slugs like "web-bot-auth" are valid link/heading text; flag kebab-case IDs on images only.
-  if (SNAKE_ID_RE.test(name) || CAMEL_ICON_ID_RE.test(name) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
+  // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" are valid link text.
+  const isUserHandleLink = sample.role === 'link' && USER_PROFILE_URL_RE.test(sample.context.urlHint)
+  if ((SNAKE_ID_RE.test(name) && !isUserHandleLink) || CAMEL_ICON_ID_RE.test(name) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/code-id', 'Accessible name looks like a code identifier')
 
   if (OBJECT_LEAK_RE.test(name) || (sample.role === 'img' && IMG_TEMPLATE_LEAK_RE.test(name)))
@@ -397,8 +414,9 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   // WCAG 2.5.3 Label in Name: visible label must appear as a contiguous word-bounded substring of accName.
   if (sample.context.visibleLabel) {
     const visibleRaw = normalizeText(sample.context.visibleLabel)
-    const isExpandedMetricBadge = COMPACT_METRIC_RE.test(visibleRaw) && HAS_DIGIT_RE.test(name)
-    const isNumericCounterBadge = BARE_NUMERIC_BADGE_RE.test(visibleRaw) && name.split(' ').length >= 2 && LEADING_LETTER_RE.test(name)
+    const isDescriptiveName = name.split(' ').length >= 2 && LEADING_LETTER_RE.test(name)
+    const isExpandedMetricBadge = COMPACT_METRIC_RE.test(visibleRaw) && (HAS_DIGIT_RE.test(name) || isDescriptiveName)
+    const isNumericCounterBadge = BARE_NUMERIC_BADGE_RE.test(visibleRaw) && isDescriptiveName
     if (!isExpandedMetricBadge && !isNumericCounterBadge) {
       const nameClean = normalizeForLabelInName(name, false)
       const visibleFull = normalizeForLabelInName(sample.context.visibleLabel, false)

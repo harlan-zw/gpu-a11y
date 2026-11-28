@@ -111,6 +111,13 @@ const COMPATIBLE_SLOT_PAIRS = new Set([
   'postal:address',
   'password:token',
   'token:password',
+  'search:url',
+  'search:email',
+  'search:person_name',
+  'search:address',
+  'search:postal',
+  'search:date',
+  'search:notes',
 ])
 
 /** High-precision deterministic rules for `aria-label` defects (Layer 1). */
