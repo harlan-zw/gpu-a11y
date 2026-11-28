@@ -52,7 +52,9 @@ node bench/corpus-10k/cli.ts crawl --manifest "$corpus/targets.json" \
 ```
 
 The crawler uses up to 24 concurrent sites by default and one request at a time per host.
+It starts reserve sites as workers free up. A site waiting for a retry frees its worker slot.
 It checks robots.txt, observes crawl delays up to 30 seconds, and honors HTTP `Retry-After`.
+It skips repeated DNS misses and invalid TLS certificates for the same origin.
 Hosts with longer robots.txt delays are skipped.
 It gives each request 10 seconds and accepts up to 2 MiB of `text/html`.
 It uses same-site links and sitemaps for up to two additional pages with distinct paths.

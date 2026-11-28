@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FetchPage, ResponseHeaders } from './network.ts'
 import type { Manifest } from './targets.ts'
+import { clearTimeout, setTimeout as startTimer } from 'node:timers'
 import { setTimeout } from 'node:timers/promises'
 import { parse } from 'parse5'
 import robotsParser from 'robots-parser'
@@ -30,6 +31,14 @@ const USER_AGENT = 'gpu-a11y-corpus/1.0 (+https://github.com/harlan-zw/gpu-a11y)
 const ROBOT = 'gpu-a11y-corpus'
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 const MAX_ATTEMPTS = 3
+const PERMANENT_NETWORK_ERRORS = new Set([
+  'ENOTFOUND',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+])
 const BLOCK_PAGE = /^(?:just a moment[.!…]*|attention required[.!]?|access denied|request blocked|verify you are human|403 forbidden|page not found)$/i
 
 interface CrawlOptions {
@@ -57,6 +66,7 @@ interface Page {
 interface Site {
   site: string
   planned: number
+  ready_at: number
 }
 
 interface RequestError {
@@ -87,11 +97,10 @@ function sameSite(url: URL, site: string): boolean {
 interface Transport {
   get: (url: URL, site: string, kind: 'page' | 'sitemap') => Promise<Exclude<Reply, { _tag: 'Redirect' }>>
   allowed: (url: URL, site: string) => Promise<Robots>
-  resetUnavailablePolicies: () => Promise<void>
 }
 
 function transport(options: CrawlOptions, signal: AbortSignal, now: () => number): Transport {
-  const robots = new Map<string, Promise<Robots>>()
+  const robots = new Map<string, { policy: Promise<Robots>, refreshAt: number }>()
   const hostLastRequest = new Map<string, number>()
 
   async function request(url: URL, kind: 'page' | 'robots' | 'sitemap', crawlDelayMs = 0): Promise<Reply> {
@@ -152,7 +161,8 @@ function transport(options: CrawlOptions, signal: AbortSignal, now: () => number
     catch (error) {
       signal.throwIfAborted()
       const cause = error instanceof Error ? error.cause as { code?: string } | undefined : undefined
-      return failure(deadline.aborted ? 'request timed out' : cause?.code ?? (error instanceof Error ? error.message : 'network error'), response?.status ?? null, true)
+      const reason = deadline.aborted ? 'request timed out' : cause?.code ?? (error instanceof Error ? error.message : 'network error')
+      return failure(reason, response?.status ?? null, !PERMANENT_NETWORK_ERRORS.has(reason))
     }
     finally {
       // A failed or skipped request can leave a body unread.
@@ -182,9 +192,18 @@ function transport(options: CrawlOptions, signal: AbortSignal, now: () => number
   }
 
   async function allowed(url: URL, site: string): Promise<Robots> {
-    const pending = robots.get(url.origin) ?? readRobots(url.origin, site)
-    robots.set(url.origin, pending)
-    const result = await pending
+    let cached = robots.get(url.origin)
+    if (!cached || cached.refreshAt <= now()) {
+      const entry = { policy: readRobots(url.origin, site), refreshAt: Infinity }
+      robots.set(url.origin, entry)
+      cached = entry
+      const policy = await cached.policy
+      if (policy._tag === 'Err' && policy.error.retry) {
+        const time = now()
+        entry.refreshAt = time + retryWait(policy.error, time, 0)
+      }
+    }
+    const result = await cached.policy
     if (result._tag === 'Ok' && result.rules.isAllowed(url.href, ROBOT) !== true)
       return failure('robots.txt disallows URL')
     return result
@@ -208,17 +227,7 @@ function transport(options: CrawlOptions, signal: AbortSignal, now: () => number
     return failure('too many redirects')
   }
 
-  return {
-    get,
-    allowed,
-    async resetUnavailablePolicies() {
-      for (const [origin, pending] of robots) {
-        const policy = await pending
-        if (policy._tag === 'Err' && policy.error.retry)
-          robots.delete(origin)
-      }
-    },
-  }
+  return { get, allowed }
 }
 
 function inspectHtml(html: string): { links: string[], lang: string, title: string } {
@@ -363,6 +372,11 @@ function retryDelay(value: string | null | undefined, now: number): number {
   return SECONDS.test(value) ? Number(value) * 1000 : Math.max(0, Date.parse(value) - now) || 0
 }
 
+function retryWait(error: RequestError, now: number, attempts: number): number {
+  const serverDelay = retryDelay(error.retryAfter, now) || (error.status === 429 ? 60_000 : 0)
+  return Math.max(serverDelay, 1000 * 2 ** attempts)
+}
+
 interface CrawlResult {
   sites_cached: number
   sites_attempted: number
@@ -395,28 +409,34 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
     const defer = db.prepare('DELETE FROM retry_after WHERE page_id = ?')
     const homeCount = (): number => get<{ count: number }>(db, 'SELECT count(*) AS count FROM pages WHERE kind = \'home\' AND state = \'cached\'')!.count
 
+    let reservedHomes = get<{ count: number }>(db, `
+      SELECT count(*) AS count FROM pages WHERE kind = 'home' AND state != 'skipped'
+    `)!.count
+
     async function fetchPage(site: string, page: Page): Promise<void> {
       const url = new URL(page.requested_url)
       let reply = await network.get(url, site, 'page')
-      if (reply._tag === 'Err' && reply.error.retry && reply.error.status === null && page.kind === 'home' && url.hostname === site) {
+      if (reply._tag === 'Err' && reply.error.status === null && page.kind === 'home' && url.hostname === site
+        && (reply.error.retry || PERMANENT_NETWORK_ERRORS.has(reply.error.reason))) {
         // Some sites only publish a working www origin.
         url.hostname = `www.${site}`
         const alternate = await network.get(url, site, 'page')
-        if (alternate._tag === 'Ok')
+        if (alternate._tag === 'Ok' || !reply.error.retry || (alternate.error.retry && alternate.error.status !== null))
           reply = alternate
       }
       signal.throwIfAborted()
       if (reply._tag === 'Err') {
+        const pending = reply.error.retry && page.attempts + 1 < MAX_ATTEMPTS
         transaction(db, () => {
-          const pending = reply.error.retry && page.attempts + 1 < MAX_ATTEMPTS
           finish.run(pending ? 'pending' : 'skipped', null, reply.error.status, reply.error.reason, null, null, null, null, new Date(now()).toISOString(), page.id)
           defer.run(page.id)
           if (pending) {
             const time = now()
-            const delay = retryDelay(reply.error.retryAfter, time) || (reply.error.status === 429 ? 60_000 : 0)
-            retry.run(page.id, Math.min(time + Math.max(delay, 1000 * 2 ** page.attempts), Number.MAX_SAFE_INTEGER))
+            retry.run(page.id, Math.min(time + retryWait(reply.error, time, page.attempts), Number.MAX_SAFE_INTEGER))
           }
         })
+        if (!pending && page.kind === 'home')
+          reservedHomes--
         return
       }
       const type = reply.headers.get('content-type')!
@@ -434,6 +454,8 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       const hash = reason ? null : await cacheHtml(dir, reply.bytes)
       finish.run(reason ? 'skipped' : 'cached', reply.url.href, reply.status, reason, stack, lang, hash, type, new Date(now()).toISOString(), page.id)
       defer.run(page.id)
+      if (reason && page.kind === 'home')
+        reservedHomes--
     }
 
     async function visit(site: Site): Promise<void> {
@@ -461,68 +483,112 @@ export async function crawlCorpus(db: DatabaseSync, dir: string, manifest: Manif
       }
     }
 
-    while (!signal.aborted && !get<{ sealed: number }>(db, 'SELECT sealed FROM corpus')?.sealed) {
-      const work = all<Site>(db, `
-        SELECT site, planned FROM sites s WHERE active = 1 AND (
-          (planned = 0 AND EXISTS (SELECT 1 FROM pages p WHERE p.site = s.site AND p.state != 'pending'))
-          OR EXISTS (
-            SELECT 1 FROM pages p WHERE p.site = s.site AND p.state = 'pending'
-            AND NOT EXISTS (SELECT 1 FROM retry_after r WHERE r.page_id = p.id AND r.at > ?)
-          )
-        ) ORDER BY position
-      `, now())
-      if (!work.length) {
-        const pending = get<{ count: number, homes: number }>(db, `
-          SELECT count(*) AS count, count(*) FILTER (WHERE kind = 'home') AS homes FROM pages WHERE state = 'pending'
-        `)!
-        const slots = Math.max(0, manifest.count - homeCount() - pending.homes)
-        const remaining = all<{ site: string, home: string }>(db, 'SELECT site, home FROM sites WHERE active = 0 ORDER BY position LIMIT ?', slots)
-        if (!remaining.length) {
-          if (!pending.count) {
-            db.exec('UPDATE corpus SET sealed = 1')
-            break
-          }
-          const next = get<{ at: number | null }>(db, 'SELECT min(at) AS at FROM retry_after')?.at
-          if (next == null)
-            throw new Error('Pending URLs have no retry time.')
-          const delay = Math.max(0, next - now())
-          if (!options.waitForRetries && delay > 30_000)
-            break
-          await setTimeout(Math.min(delay, 30_000), undefined, { signal }).catch((error: unknown) => {
-            if (!signal.aborted)
-              throw error
+    if (!get<{ sealed: number }>(db, 'SELECT sealed FROM corpus')?.sealed) {
+      const active = all<Site>(db, `
+        SELECT s.site, s.planned, coalesce(min(coalesce(r.at, 0)), 0) AS ready_at
+        FROM sites s
+        LEFT JOIN pages p ON p.site = s.site AND p.state = 'pending'
+        LEFT JOIN retry_after r ON r.page_id = p.id
+        WHERE s.active = 1
+        GROUP BY s.site
+        HAVING s.planned = 0 OR count(p.id) > 0
+        ORDER BY s.position
+      `)
+      const resumed = active.filter(site => site.ready_at <= started)
+      const deferred = active.filter(site => site.ready_at > started).sort((a, b) => b.ready_at - a.ready_at)
+      const reserve = all<{ site: string, home: string }>(db, 'SELECT site, home FROM sites WHERE active = 0 ORDER BY position')
+      const activate = db.prepare('UPDATE sites SET active = 1 WHERE site = ?')
+      const nextRetry = db.prepare(`
+        SELECT min(coalesce(r.at, 0)) AS at
+        FROM pages p LEFT JOIN retry_after r ON r.page_id = p.id
+        WHERE p.site = ? AND p.state = 'pending'
+      `)
+      let resumedIndex = 0
+      let reserveIndex = 0
+      function takeSite(): Site | undefined {
+        const existing = resumed[resumedIndex]
+        if (existing) {
+          resumedIndex++
+          return existing
+        }
+        const next = reserve[reserveIndex]
+        if (next && reservedHomes < manifest.count) {
+          transaction(db, () => {
+            activate.run(next.site)
+            insert.run(next.site, next.home, 'home')
           })
-          continue
+          reserveIndex++
+          reservedHomes++
+          return { site: next.site, planned: 0, ready_at: 0 }
         }
-        transaction(db, () => {
-          const activate = db.prepare('UPDATE sites SET active = 1 WHERE site = ?')
-          for (const row of remaining) {
-            activate.run(row.site)
-            insert.run(row.site, row.home, 'home')
-          }
-        })
-        continue
+        if ((deferred.at(-1)?.ready_at ?? Infinity) <= now())
+          return deferred.pop()
       }
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(concurrency, work.length) }, async () => {
-        try {
-          while (!signal.aborted && cursor < work.length)
-            await visit(work[cursor++]!)
-        }
-        catch (error) {
-          if (!signal.aborted) {
-            abort.abort(error)
-            throw error
+
+      const running = new Set<Promise<void>>()
+      let failed: { error: unknown } | undefined
+      let notify: (() => void) | undefined
+      try {
+        while (!signal.aborted) {
+          while (running.size < concurrency) {
+            const site = takeSite()
+            if (!site)
+              break
+            const job = visit(site).then(() => {
+              const { at } = nextRetry.get(site.site) as { at: number | null }
+              if (at !== null) {
+                const { planned } = get<{ planned: number }>(db, 'SELECT planned FROM sites WHERE site = ?', site.site)!
+                const retry = { site: site.site, planned, ready_at: at }
+                const position = deferred.findIndex(item => item.ready_at < at)
+                if (position < 0)
+                  deferred.push(retry)
+                else
+                  deferred.splice(position, 0, retry)
+              }
+            }).catch((error: unknown) => {
+              if (!signal.aborted) {
+                failed = { error }
+                abort.abort(error)
+              }
+            }).finally(() => {
+              running.delete(job)
+              notify?.()
+            })
+            running.add(job)
           }
+
+          const next = deferred.at(-1)?.ready_at
+          if (!running.size) {
+            if (next === undefined) {
+              db.exec('UPDATE corpus SET sealed = 1')
+              break
+            }
+            if (!options.waitForRetries && next - now() > 30_000)
+              break
+          }
+          await new Promise<void>((resolve) => {
+            const timer = next !== undefined && running.size < concurrency
+              ? startTimer(wake, Math.min(30_000, Math.max(0, next - now())))
+              : undefined
+            function wake(): void {
+              clearTimeout(timer)
+              signal.removeEventListener('abort', wake)
+              notify = undefined
+              resolve()
+            }
+            notify = wake
+            signal.addEventListener('abort', wake, { once: true })
+          })
         }
-      })
-      const outcomes = await Promise.allSettled(workers)
-      for (const outcome of outcomes) {
-        if (outcome.status === 'rejected')
-          throw outcome.reason
       }
-      if (!signal.aborted)
-        await network.resetUnavailablePolicies()
+      finally {
+        if (running.size) {
+          abort.abort()
+          await Promise.all(running)
+        }
+      }
+      if (failed)
+        throw failed.error
     }
     return {
       sites_cached: homeCount(),
