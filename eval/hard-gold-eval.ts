@@ -24,7 +24,7 @@ import {
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_DATA_PATH = join(ROOT, 'eval/hard-gold-web.jsonl')
 const TRANCO_DATA_PATH = join(ROOT, 'eval/tranco-10k-gold.jsonl')
-const DEEP_DIR = '/home/harlan/scratch/accname_deep_v8'
+const DEEP_DIR = process.env.GPU_A11Y_MODEL_PATH ?? ''
 
 interface HardGoldRow {
   id: string
@@ -102,6 +102,7 @@ function runLite(r: HardGoldRow): AuditOutcome {
 async function main(): Promise<void> {
   const runDeep = process.argv.includes('--deep')
   const useTranco = process.argv.includes('--tranco')
+  const gate = process.argv.includes('--gate')
   const dataPath = useTranco ? TRANCO_DATA_PATH : DEFAULT_DATA_PATH
   const title = useTranco ? 'TRANCO-10K GOLD v2 (1,111 DOMAINS, ZERO-CIRCULARITY)' : 'HARD-GOLD-WEB (ZERO-CIRCULARITY)'
   const rows = readFileSync(dataPath, 'utf8')
@@ -160,8 +161,8 @@ async function main(): Promise<void> {
   }
 
   if (runDeep) {
-    if (!existsSync(DEEP_DIR)) {
-      console.log(`\nSkipping --deep: weights not found at ${DEEP_DIR}`)
+    if (!DEEP_DIR || !existsSync(DEEP_DIR)) {
+      console.log(`\nSkipping --deep: set GPU_A11Y_MODEL_PATH to a verified deep model directory${DEEP_DIR ? ` (not found at ${DEEP_DIR})` : ''}`)
     }
     else {
       const deep = await createDeepAuditor({ modelPath: DEEP_DIR, device: 'cpu', dtype: 'q8' })
@@ -215,6 +216,19 @@ async function main(): Promise<void> {
       const lbl = r.accName ?? r.ariaLabel ?? r.description ?? r.text ?? ''
       console.log(`  [${r.site}:${r.head}:${r.role}] ${JSON.stringify(lbl.slice(0, 55))} | judge=${r.judgeDefect}: "${r.judgeReason}"`)
     }
+  }
+
+  if (gate) {
+    const p = overall.tp + overall.fp > 0 ? overall.tp / (overall.tp + overall.fp) : 1
+    const r = overall.tp + overall.fn > 0 ? overall.tp / (overall.tp + overall.fn) : 1
+    const f1Pct = p + r > 0 ? ((2 * p * r) / (p + r)) * 100 : 0
+    const fprPct = overall.fp + overall.tn > 0 ? (overall.fp / (overall.fp + overall.tn)) * 100 : 0
+    const minF1 = useTranco ? 86.0 : 82.0
+    const maxFpr = useTranco ? 7.0 : 3.0
+    const ok = f1Pct >= minF1 && fprPct <= maxFpr
+    console.log(`\nGate Verdict: ${ok ? 'PASS' : 'FAIL'} (F1=${f1Pct.toFixed(2)}% >= ${minF1.toFixed(1)}%, FPR=${fprPct.toFixed(2)}% <= ${maxFpr.toFixed(1)}%)`)
+    if (!ok)
+      process.exitCode = 1
   }
 }
 
