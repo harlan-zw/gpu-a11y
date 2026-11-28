@@ -352,4 +352,38 @@ describe('v9 7-class accname model and 40-dim arbiter features', () => {
     const cleanRes = auditAccName({ role: 'link', accName: 'Pricing', context: { urlHint: '/pricing', interactive: true } }, { mode: 'model' })
     expect(cleanRes._tag).toBe('Pass')
   })
+
+  it('handles developer-docs precision patterns without losing UI code-id or template-leak recall', () => {
+    // JS/Vue composable and hook API names pass on links/buttons/headings, while UI leaks & img code-ids still fail.
+    expect(auditRules({ role: 'link', accName: 'useHead', context: { urlHint: '/docs/use-head' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'defineHeadPlugin', context: { urlHint: '/docs/plugins' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: 'onLoaded' })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: 'closeModalBtn' })._tag).toBe('Flag')
+    expect(auditRules({ role: 'img', accName: 'useHead' })._tag).toBe('Flag')
+
+    // Prose HTML tag mentions on links/headings pass, while wrapped markup still fails.
+    expect(auditRules({ role: 'link', accName: '1. <img> Tags: The Early Days' })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: '<em>Hexed</em>' })._tag).toBe('Flag')
+
+    // <kbd> and .sr-only children are excluded from static visibleLabel in HTML extraction.
+    const batch = extractAllFromHtml(`
+      <button aria-label="Search...">Search... <kbd>⌘</kbd><kbd>Ctrl</kbd><kbd>k</kbd></button>
+      <a href="/md" aria-label="View as Markdown"><span class="sr-only">Markdown</span> View as Markdown</a>
+    `)
+    expect(batch.accNames[0].context.visibleLabel).toBe('Search...')
+    expect(batch.accNames[1].context.visibleLabel).toBe('View as Markdown')
+    expect(auditRules(batch.accNames[0])._tag).toBe('Pass')
+    expect(auditRules(batch.accNames[1])._tag).toBe('Pass')
+
+    // Trailing slash shortcut key passes WCAG 2.5.3.
+    expect(auditRules({ role: 'button', accName: 'Search documentation', context: { visibleLabel: 'Search documentation /' } })._tag).toBe('Pass')
+
+    // Single-sentence lightbox action labels pass verbose-button, while multi-sentence card buttons still fail.
+    expect(auditRules({ role: 'button', accName: 'Enlarge image: Worktree diagram showing four agents, shared package files and private task state' })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: '/brag Latent Spaces Prompt: /brag: make a short launch video for this project. Save the final video file locally.' })._tag).toBe('Flag')
+
+    // Descriptive screenshot aria-label mentioning an example URL passes, while short leaked URLs still fail.
+    expect(auditAriaLabel({ role: 'link', ariaLabel: 'Open full-size screenshot: Add custom connector dialog with the name gscdump and the URL https://gscdump.com/mcp' })._tag).toBe('Pass')
+    expect(auditAriaLabel({ role: 'link', ariaLabel: 'Privacy Policy http://example.com/privacy.html' })._tag).toBe('Flag')
+  })
 })

@@ -49,6 +49,7 @@ const ROLE_ECHO_SUFFIX_RE: Record<string, RegExp> = {
   alertdialog: /\b(?:dialog|modal|popup)$/,
 }
 const EMBEDDED_URL_RE = /\bhttps?:\/\/\S+|(?:%[0-9a-f]{2}){2,}/i
+const LEADING_URL_RE = /^https?:\/\//i
 const EMBEDDED_CODE_ID_RE = /\b[a-z]{2,}_\w+\b/i
 
 const SEARCH_LEAD_RE = /^(?:search|filter|find)\b/
@@ -166,8 +167,10 @@ export function auditAriaLabelRules(input: AriaLabelInput): AuditOutcome {
     }
   }
 
-  // 2b. Leaked raw URL or internal code identifier inside aria-label.
-  if (EMBEDDED_URL_RE.test(label) || EMBEDDED_CODE_ID_RE.test(label)) {
+  // 2b. Leaked raw URL or internal code identifier inside aria-label (allow URLs inside long descriptive sentences such as screenshot alt text).
+  const wordCount = label.split(' ').length
+  const hasLeakedUrl = EMBEDDED_URL_RE.test(label) && (wordCount <= 8 || LEADING_URL_RE.test(label))
+  if (hasLeakedUrl || EMBEDDED_CODE_ID_RE.test(label)) {
     return {
       _tag: 'Flag',
       status: 'fail',

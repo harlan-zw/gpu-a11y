@@ -9,6 +9,7 @@ const RAW_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i
 const SYMBOLS_ONLY_RE = /^[^\p{L}\p{N}]+$/u
 const OBJECT_LEAK_RE = /\[object\s+object\]/i
 const RAW_HTML_TAG_RE = /<\/?(?:em|strong|span|div|[abip]|br|img|svg|h[1-6])\b[^>]*>/i
+const RAW_HTML_WRAPPED_RE = /^<(?:em|strong|span|div|[abip]|br|img|svg|h[1-6])\b|<\/(?:em|strong|span|div|[abip]|img|svg|h[1-6])>/i
 const EMPTY_TEMPLATE_SLOTS_RE = /,\s*,/
 const IMG_TEMPLATE_LEAK_RE = /\b(?:undefined|null|nan)\s+(?:logo|avatar|icon|image|photo|picture|banner|thumbnail|graphic)\b/i
 const IMAGE_UNAVAILABLE_RE = /^image\s+unavailable\b/i
@@ -16,7 +17,8 @@ const COMPACT_METRIC_RE = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
 const BARE_NUMERIC_BADGE_RE = /^\d{1,3}$/
 const TRAILING_COUNT_BADGE_RE = /\s+\d{1,3}$/
 const KEYBOARD_HINT_RE = /\b(?:press|use)\s+(?:the\s+)?(?:enter|space|escape|esc|tab|arrow|up|down|left|right)\b/i
-const KBD_SHORTCUT_SUFFIX_RE = /\s+(?:ctrl|cmd|command|meta|alt|shift|[⌘⌃⌥])(?:\s*\+\s*|\s+)[a-z0-9/]$/i
+const KBD_SHORTCUT_SUFFIX_RE = /(?:\s+(?:ctrl|cmd|command|meta|alt|shift|[⌘⌃⌥])(?:\s?\+)?){1,3}\s*[a-z0-9/]$/i
+const TRAILING_SLASH_KEY_RE = /\s+\/$/
 const USER_PROFILE_URL_RE = /(?:^|\/)(?:user\?id=|users?\/|u\/|@|profile\/)/i
 const DIGIT_COMMA_RE = /(\d),(\d)/g
 const AMPERSAND_RE = /\s*&\s*/g
@@ -25,6 +27,9 @@ const HAS_DIGIT_RE = /\d/
 const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
 const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 const CAMEL_ICON_ID_RE = /^(?:[a-z]{2,}[A-Z][a-z][A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?:Icon|Img|Image|Logo|Banner|Btn|Button))$/
+const API_SYMBOL_RE = /^(?:use|define|create|on|get|set|is|has|to|with)[A-Z][a-zA-Z0-9]*$/
+const UI_CODE_SUFFIX_RE = /(?:Icon|Img|Image|Logo|Banner|Btn|Button|Modal|Sidebar|Nav|Header|Footer)$/
+const ACTION_PREFIX_COLON_RE = /^(?:enlarge|open|view|show|preview|expand|copy|download)\s+(?:image|diagram|photo|screenshot|chart|prompt|code|snippet):/i
 const IMG_CAMEL_VAR_PREFIX_RE = /^[a-z]{2,}[A-Z][a-zA-Z0-9]*\s+(?:logo|avatar|icon|image|photo|banner)$/
 const REDUNDANT_PREFIX_RE = /^(?:(?:a|an)\s+|this\s+contains\s+an?\s+)?(?:image\s+(?:of|for)|picture\s+(?:of|for)|photo(?:graph)?\s+(?:of|for)|graphic\s+of|icon\s+of|illustration\s+of|screenshot\s+of)\b/i
 const TRAILING_INPUT_ROLE_RE = /\s+checkbox$/i
@@ -375,6 +380,7 @@ function normalizeForLabelInName(input: string, stripParenHints = false): string
     .replace(SOFT_HYPHEN_CTRL_RE, '')
     .replace(HTML_ENTITY_RE, ' ')
     .replace(KBD_SHORTCUT_SUFFIX_RE, '')
+    .replace(TRAILING_SLASH_KEY_RE, '')
     .replace(DIGIT_COMMA_RE, '$1$2')
     .replace(AMPERSAND_RE, ' and ')
   if (stripParenHints)
@@ -426,12 +432,14 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
-  // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" are valid link text.
+  // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" and JS/Vue API symbols like "useHead" on docs links/buttons/headings are valid text.
   const isUserHandleLink = sample.role === 'link' && USER_PROFILE_URL_RE.test(sample.context.urlHint)
-  if ((SNAKE_ID_RE.test(name) && !isUserHandleLink) || CAMEL_ICON_ID_RE.test(name) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
+  const isDocsApiSymbol = sample.role !== 'img' && API_SYMBOL_RE.test(name) && !UI_CODE_SUFFIX_RE.test(name)
+  if ((SNAKE_ID_RE.test(name) && !isUserHandleLink) || (CAMEL_ICON_ID_RE.test(name) && !isDocsApiSymbol) || (sample.role === 'img' && KEBAB_ID_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/code-id', 'Accessible name looks like a code identifier')
 
-  if (OBJECT_LEAK_RE.test(name) || RAW_HTML_TAG_RE.test(name) || (sample.role === 'img' && (IMG_TEMPLATE_LEAK_RE.test(name) || IMG_CAMEL_VAR_PREFIX_RE.test(name) || EMPTY_TEMPLATE_SLOTS_RE.test(name))))
+  const hasRawHtmlLeak = sample.role === 'img' ? RAW_HTML_TAG_RE.test(name) : RAW_HTML_WRAPPED_RE.test(name)
+  if (OBJECT_LEAK_RE.test(name) || hasRawHtmlLeak || (sample.role === 'img' && (IMG_TEMPLATE_LEAK_RE.test(name) || IMG_CAMEL_VAR_PREFIX_RE.test(name) || EMPTY_TEMPLATE_SLOTS_RE.test(name))))
     return flag('filename-or-code', 'gpu-a11y/template-leak', 'Accessible name leaks an unrendered JS template or HTML markup')
 
   if (IMAGE_UNAVAILABLE_RE.test(name))
@@ -510,11 +518,12 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
 
     const wordCount = name.split(' ').length
 
-    // Flag over-long pasted card/section copy inside <button> (protect abbreviations like "Ms." / "Dr." and keyboard help hints).
+    // Flag over-long pasted card/section copy inside <button> (protect abbreviations like "Ms." / "Dr.", keyboard help hints, and single-sentence lightbox/copy action labels).
     if (sample.role === 'button' && wordCount >= 14 && !KEYBOARD_HINT_RE.test(name)) {
       const deAbbrev = name.replace(ABBREV_DOT_RE, '')
       const sentenceBreaks = deAbbrev.match(SENTENCE_BREAK_GLOBAL_RE)?.length ?? 0
-      if (name.includes(':') || sentenceBreaks >= 1)
+      const isActionPrefix = ACTION_PREFIX_COLON_RE.test(name) && sentenceBreaks === 0 && wordCount < 24
+      if (!isActionPrefix && (name.includes(':') || sentenceBreaks >= 1))
         return flag('ambiguous-in-context', 'gpu-a11y/verbose-button', 'Button accessible name contains full section copy instead of a concise action label')
     }
 

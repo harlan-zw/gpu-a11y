@@ -199,13 +199,17 @@ function isHiddenNode(node: HtmlNode): boolean {
   return false
 }
 
-function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600): string {
+const SR_ONLY_CLASS_RE = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i
+
+function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false): string {
   const parts: string[] = []
   let len = 0
   function visit(cur: HtmlNode): void {
     if (len >= maxChars || cur === exclude)
       return
     if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true' || cur.tag === 'svg')
+      return
+    if (skipNonSpoken && (cur.tag === 'kbd' || (cur.attrs.class && SR_ONLY_CLASS_RE.test(cur.attrs.class))))
       return
     for (const child of cur.children) {
       if (len >= maxChars)
@@ -592,13 +596,14 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           urlHint = node.attrs.href ?? ''
           isDownload = 'download' in node.attrs
           const visibleText = collectVisibleText(node)
+          const visibleSpoken = collectVisibleText(node, undefined, 600, true)
           const ariaLabel = normalizeText(node.attrs['aria-label'] ?? '')
           const childImgAlts = collectChildImgAlts(node)
           // Avoid double-reporting when a button or link wraps only an image with alt text.
           if (ariaLabel) {
             accName = ariaLabel
-            if (visibleText)
-              visibleLabel = visibleText
+            if (visibleSpoken)
+              visibleLabel = visibleSpoken
           }
           else if (visibleText) {
             accName = visibleText
