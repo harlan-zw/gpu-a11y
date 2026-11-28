@@ -1,6 +1,9 @@
 shellEmulator: true
 trustPolicy: no-downgrade
 
+packages:
+  - bench/corpus-10k
+
 catalog:
   '@antfu/eslint-config': ^7.2.0
   '@arethetypeswrong/cli': ^0.18.2
@@ -10,7 +13,11 @@ catalog:
   eslint-plugin-harlanzw: ^0.2.0
   lint-staged: ^16.3.2
   obuild: ^0.4.24
+  parse5: ^8.1.1
+  robots-parser: ^3.1.2
+  tldts: ^7.6.2
   typescript: ^6.0.0
+  undici: ^8.14.0
   vitest: ^4.0.18
   vue-eslint-parser: ^10.1.3
 
