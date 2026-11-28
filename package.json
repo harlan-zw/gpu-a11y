@@ -76,6 +76,7 @@
     "build": "obuild",
     "dev:prepare": "obuild --stub",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
+    "eval:web": "node --experimental-strip-types eval/real-web-eval.ts",
     "eval:sync": "node --experimental-strip-types eval/sync-external.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

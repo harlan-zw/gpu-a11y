@@ -1042,5 +1042,197 @@
         "fpr": 0
       }
     }
+  },
+  "v8.1-lite": {
+    "version": "v8.1-lite",
+    "timestamp": "2026-11-28T02:10:51.896Z",
+    "format": "m2v-colbert-film-int8-v8",
+    "sha256": "9d0f4ec13f29",
+    "payloadRawKb": 1645.5,
+    "payloadGzipKb": 1431.5,
+    "cpu50P50Ms": 4.356,
+    "cpu50P95Ms": 4.839,
+    "parityMaxProbDiff": 7.18e-7,
+    "ece15": 0.0799,
+    "recallAt1PctFpr": 83.33,
+    "slices": {
+      "w3c-act": {
+        "total": 95,
+        "tp": 29,
+        "fp": 3,
+        "fn": 15,
+        "tn": 48,
+        "precision": 90.63,
+        "recall": 65.91,
+        "f1": 76.32,
+        "fpr": 5.88,
+        "reviewCount": 0
+      },
+      "accessguru": {
+        "total": 24,
+        "tp": 14,
+        "fp": 0,
+        "fn": 10,
+        "tn": 0,
+        "precision": 100,
+        "recall": 58.33,
+        "f1": 73.68,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "mozilla-alt": {
+        "total": 220,
+        "tp": 0,
+        "fp": 0,
+        "fn": 18,
+        "tn": 202,
+        "precision": 100,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "brand-and-context-traps": {
+        "total": 46,
+        "tp": 25,
+        "fp": 0,
+        "fn": 2,
+        "tn": 19,
+        "precision": 100,
+        "recall": 92.59,
+        "f1": 96.15,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "short-action-buttons": {
+        "total": 36,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 36,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "ALL-v3-385": {
+        "total": 385,
+        "tp": 68,
+        "fp": 3,
+        "fn": 45,
+        "tn": 269,
+        "precision": 95.77,
+        "recall": 60.18,
+        "f1": 73.91,
+        "fpr": 1.1,
+        "reviewCount": 0
+      },
+      "ALL-v4-421": {
+        "total": 421,
+        "tp": 68,
+        "fp": 3,
+        "fn": 45,
+        "tn": 305,
+        "precision": 95.77,
+        "recall": 60.18,
+        "f1": 73.91,
+        "fpr": 0.97,
+        "reviewCount": 0
+      },
+      "wcag:AA": {
+        "total": 166,
+        "tp": 65,
+        "fp": 0,
+        "fn": 13,
+        "tn": 88,
+        "precision": 100,
+        "recall": 83.33,
+        "f1": 90.91,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "wcag:AAA": {
+        "total": 28,
+        "tp": 3,
+        "fp": 0,
+        "fn": 10,
+        "tn": 15,
+        "precision": 100,
+        "recall": 23.08,
+        "f1": 37.5,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "wcag:vision": {
+        "total": 227,
+        "tp": 0,
+        "fp": 3,
+        "fn": 22,
+        "tn": 202,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 1.46,
+        "reviewCount": 0
+      },
+      "head:aria-label": {
+        "total": 96,
+        "tp": 56,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "head:aria-description": {
+        "total": 88,
+        "tp": 48,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "head:aria-live": {
+        "total": 88,
+        "tp": 48,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 2
+      }
+    },
+    "external": {
+      "w3cApgEx1": {
+        "files": 76,
+        "elements": 498,
+        "falseFails": 0,
+        "fpr": 0
+      },
+      "veduisNonAxe": {
+        "pairs": 26,
+        "reachablePairs": 19,
+        "pairFlipAcc": 10.53,
+        "failHits": 2,
+        "passFps": 1
+      },
+      "cogniumSafe": {
+        "files": 93,
+        "elements": 946,
+        "falseFails": 0,
+        "fpr": 0
+      }
+    }
   }
 }

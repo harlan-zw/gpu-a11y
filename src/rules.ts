@@ -10,6 +10,11 @@ const SYMBOLS_ONLY_RE = /^[^\p{L}\p{N}]+$/u
 const OBJECT_LEAK_RE = /\[object\s+object\]/i
 const IMG_TEMPLATE_LEAK_RE = /\b(?:undefined|null|nan)\s+(?:logo|avatar|icon|image|photo|picture|banner|thumbnail|graphic)\b/i
 const COMPACT_METRIC_RE = /^\d+(?:[.,]\d+)?[kmb]\+?$/i
+const BARE_NUMERIC_BADGE_RE = /^\d{1,3}$/
+const KEYBOARD_HINT_RE = /\b(?:press|use)\s+(?:the\s+)?(?:enter|space|escape|esc|tab|arrow|up|down|left|right)\b/i
+const DIGIT_COMMA_RE = /(\d),(\d)/g
+const AMPERSAND_RE = /\s*&\s*/g
+const LEADING_LETTER_RE = /^\p{L}/u
 const HAS_DIGIT_RE = /\d/
 const SNAKE_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/
 const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
@@ -332,6 +337,8 @@ function normalizeForLabelInName(input: string, stripParenHints = false): string
   let s = input
     .replace(SOFT_HYPHEN_CTRL_RE, '')
     .replace(HTML_ENTITY_RE, ' ')
+    .replace(DIGIT_COMMA_RE, '$1$2')
+    .replace(AMPERSAND_RE, ' and ')
   if (stripParenHints)
     s = s.replace(PAREN_HINT_RE, ' ')
   return s
@@ -391,16 +398,20 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (sample.context.visibleLabel) {
     const visibleRaw = normalizeText(sample.context.visibleLabel)
     const isExpandedMetricBadge = COMPACT_METRIC_RE.test(visibleRaw) && HAS_DIGIT_RE.test(name)
-    if (!isExpandedMetricBadge) {
-      const visibleClean = normalizeForLabelInName(sample.context.visibleLabel, true)
+    const isNumericCounterBadge = BARE_NUMERIC_BADGE_RE.test(visibleRaw) && name.split(' ').length >= 2 && LEADING_LETTER_RE.test(name)
+    if (!isExpandedMetricBadge && !isNumericCounterBadge) {
       const nameClean = normalizeForLabelInName(name, false)
-      const isSingleAlphaIcon = visibleClean.length === 1 && SINGLE_ALPHA_RE.test(visibleClean)
-      if (visibleClean.length >= 1 && !isSingleAlphaIcon && !isContiguousWordMatch(nameClean, visibleClean))
+      const visibleFull = normalizeForLabelInName(sample.context.visibleLabel, false)
+      const visibleStripped = normalizeForLabelInName(sample.context.visibleLabel, true)
+      const isSingleAlphaIcon = visibleStripped.length === 1 && SINGLE_ALPHA_RE.test(visibleStripped)
+      const matchesFull = visibleFull.length >= 1 && isContiguousWordMatch(nameClean, visibleFull)
+      const matchesStripped = visibleStripped.length >= 1 && isContiguousWordMatch(nameClean, visibleStripped)
+      if (visibleStripped.length >= 1 && !isSingleAlphaIcon && !matchesFull && !matchesStripped)
         return flag('ambiguous-in-context', 'gpu-a11y/label-in-name', 'Accessible name does not contain the visible label (WCAG 2.5.3)')
     }
   }
 
-  if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4 && (lower === adj || adj.includes(lower)))
+  if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4 && adj.length <= Math.max(220, name.length * 4) && (lower === adj || adj.includes(lower)))
     return flag('redundant-with-context', 'gpu-a11y/exact-redundant', 'Image alt text duplicates adjacent visible text')
 
   // Catch reordered full-content-word redundancy on short captions (e.g. "Black leather running shoes" vs "Leather Running Shoes in Black - $120").
@@ -428,6 +439,10 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
       if (labelSlot && fieldSlot && labelSlot !== fieldSlot && !COMPATIBLE_INPUT_SLOTS.has(`${labelSlot}:${fieldSlot}`))
         return flag('generic-placeholder', 'gpu-a11y/input-slot-mismatch', `Form label (${labelSlot}) contradicts field name (${fieldSlot})`)
     }
+
+    const inputWordCount = name.split(' ').length
+    if (sample.context.duplicateCount >= 2 && inputWordCount <= 2 && !sample.context.fieldsetLegend && !sample.context.tableHeaders)
+      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-input-label', 'Short form field label repeats without an enclosing fieldset legend or table header')
   }
 
   if (sample.role === 'link' || sample.role === 'button') {
@@ -436,8 +451,8 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
 
     const wordCount = name.split(' ').length
 
-    // Flag over-long pasted card/section copy inside <button> (protect abbreviations like "Ms." / "Dr." in product titles).
-    if (sample.role === 'button' && wordCount >= 14) {
+    // Flag over-long pasted card/section copy inside <button> (protect abbreviations like "Ms." / "Dr." and keyboard help hints).
+    if (sample.role === 'button' && wordCount >= 14 && !KEYBOARD_HINT_RE.test(name)) {
       const deAbbrev = name.replace(ABBREV_DOT_RE, '')
       const sentenceBreaks = deAbbrev.match(SENTENCE_BREAK_GLOBAL_RE)?.length ?? 0
       if (name.includes(':') || sentenceBreaks >= 1)
