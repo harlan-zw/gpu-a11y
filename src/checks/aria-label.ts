@@ -56,7 +56,7 @@ const DATE_VALUE_RE = /\b(?:yyyy[-/]mm[-/]dd|mm[-/]dd[-/]yyyy|dd[-/]mm[-/]yyyy|m
 const URL_VALUE_RE = /^https?:\/\/|\b(?:website|url|endpoint|webhook|homepage|domain)\b/
 const ADDRESS_VALUE_RE = /\b(?:\d+\s+[a-z]+\s+(?:street|st|avenue|ave|road|rd|blvd|lane|ln|drive|dr)|billing\s+address|shipping\s+address|street\s+address|mailing\s+address)\b/
 const POSTAL_VALUE_RE = /\b(?:postal\s+code|zip\s+code|postcode|city\s+or\s+postal)\b/
-const PERSON_NAME_RE = /\b(?:first\s+name|last\s+name|full\s+name|given\s+name|family\s+name|your\s+name)\b/
+const PERSON_NAME_RE = /\b(?:first\s+name|last\s+name|full\s+name|given\s+name|family\s+name|your\s+name|project\s+name|repo(?:sitory)?\s+name|app\s+name|workspace\s+name|team\s+name)\b/
 const PASSWORD_RE = /\b(?:password|passphrase|passcode)\b/
 const TOKEN_RE = /\b(?:api\s+(?:key|token|secret)|access\s+token|secret\s+key|bearer\s+token)\b/
 const CARD_RE = /\b(?:credit\s+card|card\s+number|debit\s+card|cvv|cvc)\b/
@@ -187,6 +187,17 @@ export function auditAriaLabelRules(input: AriaLabelInput): AuditOutcome {
   }
 }
 
+const VALID_NAV_LANDMARK_NAMES = new Set([
+  'main',
+  'primary',
+  'secondary',
+  'utility',
+  'footer',
+  'breadcrumb',
+  'breadcrumbs',
+  'pagination',
+])
+
 /** Audit an `aria-label` using Layer 1 rules + `aria-label` specialist head. */
 export function auditAriaLabelWithModel(
   input: AriaLabelInput,
@@ -211,7 +222,7 @@ export function auditAriaLabelWithModel(
     }
   }
 
-  return activeModel.predictHead(
+  const outcome = activeModel.predictHead(
     'aria-label',
     {
       role: input.role,
@@ -224,4 +235,42 @@ export function auditAriaLabelWithModel(
       reviewThreshold: options?.reviewThreshold ?? ARIA_LABEL_LITE_THRESHOLDS.reviewThreshold,
     },
   ).outcome
+
+  const role = (input.role || '').toLowerCase()
+  const labelLower = normalizeText(input.ariaLabel).toLowerCase()
+  const phLower = normalizeText(input.placeholderOrHeading ?? '').toLowerCase()
+
+  // Guard: W3C APG recommends concise `<nav aria-label="Main">` / "Primary" / "Breadcrumbs" without repeating "navigation".
+  if (
+    outcome._tag === 'Flag'
+    && outcome.defect === 'meaningless-landmark-or-dialog'
+    && (role === 'nav' || role === 'navigation')
+    && VALID_NAV_LANDMARK_NAMES.has(labelLower)
+  ) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.9,
+      reason: 'Concise navigation landmark name follows W3C APG guidance',
+    }
+  }
+
+  // Guard: placeholder that directly contains the field label (e.g. "Alias" / "Enter alias") is never a contradiction.
+  if (
+    outcome._tag === 'Flag'
+    && outcome.defect === 'label-placeholder-contradiction'
+    && labelLower.length >= 3
+    && phLower.includes(labelLower)
+  ) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.9,
+      reason: 'Placeholder directly matches the field aria-label',
+    }
+  }
+
+  return outcome
 }

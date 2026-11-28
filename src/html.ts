@@ -686,10 +686,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
 
   walk(root)
 
-  // Compute duplicateCount across distinct targets for interactive links and buttons.
+  // Compute duplicateCount across distinct targets for interactive links, buttons, and ungrouped form inputs.
   const targetSets = new Map<string, Set<string>>()
   for (const item of accNames) {
-    if (item.role === 'link' || item.role === 'button') {
+    if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       let targets = targetSets.get(key)
       if (!targets) {
@@ -701,7 +701,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   }
 
   for (const item of accNames) {
-    if (item.role === 'link' || item.role === 'button') {
+    if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }

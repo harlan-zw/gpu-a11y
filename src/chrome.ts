@@ -513,10 +513,10 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  // Compute page-wide duplicateCount across distinct destinations for interactive links and buttons.
+  // Compute page-wide duplicateCount across distinct destinations for interactive links, buttons, and ungrouped inputs.
   const targetSets = new Map<string, Set<string>>()
   for (const item of accNames) {
-    if (item.role === 'link' || item.role === 'button') {
+    if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       let set = targetSets.get(key)
       if (!set) {
@@ -527,7 +527,7 @@ export function extractFromAxTreeNodes(
     }
   }
   for (const item of accNames) {
-    if (item.role === 'link' || item.role === 'button') {
+    if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
       const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }

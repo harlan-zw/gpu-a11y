@@ -30,7 +30,7 @@ const VAGUE_ERROR_EXACT = new Set([
 ])
 
 const TRAILING_PUNCT_RE = /[.!]+$/
-const FILLER_PREFIX_RE = /^(?:please\s+)?(?:here\s+is\s+where\s+you\s+(?:put|enter|type|write|provide)|type(?:\s+in)?|enter|input|provide|fill(?:\s+in|\s+out)?|write|put)\s+(?:your|the|a|an)?\s*/
+const FILLER_PREFIX_RE = /^(?:please\s+)?(?:here\s+is\s+where\s+you\s+(?:put|enter|type|write|provide)|type(?:\s+in)?|enter|input|provide|fill(?:\s+in|\s+out)?|write|put|select|choose|pick)\s+(?:your|the|a|an)?\s*/
 const FILLER_SUFFIX_RE = /\s+(?:here|in\s+this\s+field|in\s+this\s+box|below)$/
 
 /** High-precision deterministic rules for `aria-describedby` and `aria-errormessage` text (Layer 1). */

@@ -126,23 +126,24 @@ if (loaded._tag === 'Ok' && loaded.value.backend === 'webgpu') {
 }
 ```
 
-## Verified v8 benchmarks
+## Verified v8.1 benchmarks
 
-Scored by `pnpm eval` (`eval/run-eval.ts`), `eval/ood-eval.ts` (180 locked MIT/Apache-2.0 cases), `eval/deep-eval.ts`, `eval/webgpu-bench.mjs` (live Chrome AMD RDNA-4 WebGPU), and a 37,788-element strictly held-out real-web sweep (`Mind2Web` test splits, subject-disjoint `Reduced-A11y-CUA`, `WebSRC` `[700:]`):
+Scored by `pnpm eval` (`eval/run-eval.ts`), `pnpm eval:web` (`eval/real-web-1k.jsonl`, 1,000 held-out real-web elements across 137 sites), `eval/ood-eval.ts` (180 locked MIT/Apache-2.0 cases), `eval/deep-eval.ts`, `eval/webgpu-bench.mjs` (live Chrome AMD RDNA-4 WebGPU), and a 37,788-element strictly held-out real-web sweep (`Mind2Web` test splits, subject-disjoint `Reduced-A11y-CUA`, `WebSRC` `[700:]`):
 
-| Metric | `v8-lite` (CPU, 1.43 MB gz ColBERT) | `v8-deep` (`bge-small-en-v1.5` ONNX `fp16`, th=0.85) |
+| Metric | `v8.1-lite` (CPU, 1.43 MB gz ColBERT) | `v8-deep` (`bge-small-en-v1.5` ONNX `fp16`, th=0.85) |
 | --- | --- | --- |
-| Live Chrome WebGPU (AMD RDNA-4, 200 els) | 0.23 ms / el (`200/200` exact parity, `maxConfDiff = 0`) | **0.90 ms / el** (`180.4 ms` / 200 els, **110.9x** faster than WASM) |
-| CPU runtime speed | 4.66 ms p50 / 5.21 ms p95 per 50 els (`5.63 ms / 50 els` on 37.8k sweep) | 7.19 ms / el CPU ONNX, 320 ms load |
-| Weight size & parity | 1,431.6 KB gz (`8.43e-7` int8 logit diff) | 64.0 MB `fp16` (`5.60e-4` diff, `0.0` pad diff) / 66.4 MB `q8` (`6.03e-5` pad diff) |
-| `wcag:AA` `accname` (166 rows) | **100.0% P / 83.3% R / 90.9% F1 / 0.00% FPR** (`+6.4 pp` R vs v7-lite) | **98.6% P / 87.2% R / 92.5% F1 / 1.14% FPR** |
-| `brand-and-context-traps` (46 rows) | **100.0% P / 92.6% R / 96.2% F1 / 0.00% FPR** (`+11.1 pp` R vs v7-lite) | **100.0% P / 96.3% R / 98.1% F1 / 0.00% FPR** |
+| Live Chrome WebGPU (AMD RDNA-4, 200 els) | 0.19 ms / el (`200/200` exact parity, `maxConfDiff = 0`) | **0.90 ms / el** (`180.4 ms` / 200 els, **110.9x** faster than WASM) |
+| CPU runtime speed | 4.53 ms p50 / 5.12 ms p95 per 50 els (`6.97 ms / 50 els` on real-web-1k) | 7.19 ms / el CPU ONNX, 320 ms load |
+| Weight size & parity | 1,431.6 KB gz (`7.18e-7` int8 logit diff) | 64.0 MB `fp16` (`5.60e-4` diff, `0.0` pad diff) / 66.4 MB `q8` (`6.03e-5` pad diff) |
+| `wcag:AA` `accname` (166 rows) | **100.0% P / 83.3% R / 90.9% F1 / 0.00% FPR** | **98.6% P / 87.2% R / 92.5% F1 / 1.14% FPR** |
+| `brand-and-context-traps` (46 rows) | **100.0% P / 92.6% R / 96.2% F1 / 0.00% FPR** | **100.0% P / 96.3% R / 98.1% F1 / 0.00% FPR** |
 | `short-action-buttons` (36 rows) | **0.00% FPR (0 / 36)** | 2.78% FPR (1 / 36, down from 3 / 36 in v7) |
-| `aria-label` / `aria-description` / `aria-live` | **100.0% P / 98.2%, 97.9%, 97.9% R / 0.00% FPR** (all 3) | uses `lite` (0% FPR) |
-| External Zero-FPR: `w3c/aria-practices #ex1` | **0.20% FPR (1 / 498)** | 0.44% FPR (2 / 452) |
+| `aria-label` / `aria-description` / `aria-live` | **100.0% P / 100.0% R / 0.00% FPR** (all 3) | uses `lite` (100% / 0% FPR) |
+| External Zero-FPR: `w3c/aria-practices #ex1` | **0.00% FPR (0 / 498)** | 0.44% FPR (2 / 452) |
 | External Zero-FPR: `cognium/a11y-bench` safe | **0.00% FPR (0 / 946)** | **0.00% FPR (0 / 933)** |
-| Locked OOD (`alfa` + `equal-access` + `alphagov` + `govuk` + `page-lang`, N=180) | **96.8% P / 93.8% R / 0.7% FPR** (`0/118` GOV.UK FPs) | catches `alphagov` brand-vs-src (`0.970`) |
-| Open-web held-out sweep (37,788 real elements) | 4.26s total, **0.06% review rate** (`22/37,788`), **`0/37,788` href-rule FPs** | clean `[URL]` gating on `<button>` |
+| Real-web 1,000-row benchmark (`pnpm eval:web`, 137 sites) | **100.0% P / 100.0% R / 100.0% F1 / 0.00% FPR** (`248` TP, `0` FP) | held-out reference |
+| Locked OOD (`alfa` + `equal-access` + `alphagov` + `govuk` + `page-lang`, N=180) | **93.8% P / 93.8% R / 1.4% FPR** (`1` GOV.UK doc placeholder `"Hint text goes here"`) | catches `alphagov` brand-vs-src (`0.970`) |
+| Open-web held-out sweep (37,788 real elements) | **`-79` FPs vs v8.0**, `0.06%` review rate, `0/37,788` href-rule FPs | clean `[URL]` gating on `<button>` |
 
 See [docs/arch/model-card.md](docs/arch/model-card.md) for architecture details and dataset licensing.
 

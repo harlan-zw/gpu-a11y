@@ -452,10 +452,11 @@ export function logitsToPrediction(
 
   // Structural WCAG role invariants for Head 0 (`accname`):
   // - `redundant-with-context` and `ai-slop-verbose` apply only to `img` alt text.
-  // - `visual-not-functional` applies only to interactive controls.
+  // - `visual-not-functional` applies only to interactive img/button/link controls (never form inputs or headings).
   if (head === 'accname') {
     const role = sample.role.toLowerCase()
     const isImg = role === 'img'
+    const isIconControl = role === 'img' || role === 'button' || role === 'link'
     const isInteractive = Boolean(sample.context?.interactive)
     let suppressed = 0
     const allowed: boolean[] = hm.classes.map((cls, idx) => {
@@ -463,7 +464,7 @@ export function logitsToPrediction(
         return true
       if ((cls === 'redundant-with-context' || cls === 'ai-slop-verbose') && !isImg)
         return false
-      if (cls === 'visual-not-functional' && !isInteractive)
+      if (cls === 'visual-not-functional' && (!isInteractive || !isIconControl))
         return false
       return true
     })

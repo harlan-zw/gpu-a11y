@@ -715,6 +715,7 @@ def main() -> None:
     parser.add_argument("--eval-dir", type=Path, required=True)
     parser.add_argument("--external-neg", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("/content/v8_lite_ablation_v2"))
+    parser.add_argument("--only-compact", action="store_true")
     args = parser.parse_args()
 
     rng = random.Random(42)
@@ -735,6 +736,68 @@ def main() -> None:
             r2.setdefault("site", f"v4-syn:{lbl}")
             v4_pos.append(r2)
 
+    # v8.1: generalize visual-not-functional across button and link roles (not only img),
+    # strictly disjoint from eval holdout strings ("pencil icon", "shopping cart graphic").
+    btn_link_vis = [
+        ("button", "trash can icon", "/delete"),
+        ("button", "magnifying glass graphic", "/search"),
+        ("button", "bell icon", "/notifications"),
+        ("button", "gear wheel icon", "/settings"),
+        ("button", "hamburger menu icon", "/menu"),
+        ("button", "red cross graphic", "/close"),
+        ("button", "envelope icon", "/messages"),
+        ("button", "padlock graphic", "/security"),
+        ("button", "star outline icon", "/favorite"),
+        ("button", "heart silhouette", "/like"),
+        ("button", "printer graphic", "/print"),
+        ("button", "download arrow icon", "/export"),
+        ("button", "sliders graphic", "/filter"),
+        ("button", "clipboard icon", "/copy"),
+        ("button", "share arrow graphic", "/share"),
+        ("button", "calendar icon", "/schedule"),
+        ("button", "camera graphic", "/upload"),
+        ("button", "microphone icon", "/voice"),
+        ("button", "plus sign graphic", "/add"),
+        ("button", "chevron right icon", "/next"),
+        ("link", "house silhouette", "/"),
+        ("link", "globe icon", "/languages"),
+        ("link", "user avatar graphic", "/profile"),
+        ("link", "question mark icon", "/help"),
+        ("link", "bookmark outline", "/saved"),
+        ("link", "paper plane graphic", "/contact"),
+    ]
+    for role_v, txt_v, url_v in btn_link_vis * 14:
+        v4_pos.append({
+            "role": role_v,
+            "accName": txt_v,
+            "primaryText": txt_v,
+            "secondaryText": "",
+            "context": {"adjacentVisibleTextNoSelf": "", "urlHint": url_v, "interactive": True, "duplicateCount": 1},
+            "label": "visual-not-functional",
+            "site": f"v81-btn-vis:{role_v}:{txt_v[:10]}",
+        })
+
+    # v8.1: clean real-web hard negatives from 37.8k audit
+    v81_clean = [
+        ("button", "ALT", "", ""),
+        ("heading", "Type", "Chords Official Tab Ukulele Bass", ""),
+        ("button", "People", "", ""),
+        ("input", "Horizontal margins:", "", "hmargin"),
+        ("input", "Portrait", "", "page_orientation"),
+        ("input", "Type ingredients...", "", "q"),
+        ("img", "Holdmail Icon", "Hold Mail", ""),
+    ]
+    for role_c, txt_c, adj_c, url_c in v81_clean * 12:
+        v4_pos.append({
+            "role": role_c,
+            "accName": txt_c,
+            "primaryText": txt_c,
+            "secondaryText": adj_c,
+            "context": {"adjacentVisibleTextNoSelf": adj_c, "urlHint": url_c, "interactive": role_c in ("button", "link", "input"), "duplicateCount": 1},
+            "label": "ok",
+            "site": f"v81-clean:{role_c}:{txt_c[:10]}",
+        })
+
     acc_all = acc_kd + v4_pos
     groups = np.array([str(r.get("site") or "default") for r in acc_all])
     gss = GroupShuffleSplit(n_splits=1, test_size=0.12, random_state=42)
@@ -754,8 +817,25 @@ def main() -> None:
                 ("USPS.com Search Bar", "Search USPS.com", "input"), ("Find a Bus", "Enter route number", "input"),
                 ("Long URL", "Enter long link here", "input"), ("Newsletter sign up email address", "Your email address", "input"),
                 ("Picnic areas, This link will open in a new window", "", "link"),
+                # v8.1: W3C APG clean landmark & single-word semantic grid/table names + matching placeholders
+                ("Main", "", "nav"), ("Primary", "", "nav"), ("Secondary", "", "nav"), ("Breadcrumbs", "", "nav"),
+                ("Inbox", "", "grid"), ("Inbox", "", "table"), ("Messages", "", "grid"), ("Invoices", "", "table"),
+                ("Orders", "", "table"), ("Members", "", "table"), ("Employees", "", "grid"), ("Transactions", "", "table"),
+                ("Alias", "Enter alias", "input"), ("Nickname", "Enter nickname", "input"), ("Handle", "Enter handle", "input"),
             ] * 12:
-                rows.append({"role": r_l, "primaryText": txt, "secondaryText": ph, "label": "ok", "site": f"v8-al-neg:{txt[:12]}"})
+                rows.append({"role": r_l, "primaryText": txt, "secondaryText": ph, "label": "ok", "site": f"v8-al-neg:{r_l}:{txt[:12]}"})
+        if h == "aria-live":
+            # v8.1: routine background refresh timestamps and cookie consent notices inside role="alert"
+            for txt in [
+                "Feed refreshed 2 minutes ago",
+                "Dashboard synced 30 seconds ago",
+                "List updated 5 minutes ago",
+                "Results refreshed just now",
+                "Close This website uses cookies to personalize content and analyze traffic",
+                "We use cookies to improve your browsing experience. Accept all cookies.",
+                "Cookie preferences updated. Manage your cookie settings anytime.",
+            ] * 12:
+                rows.append({"role": "alert", "primaryText": txt, "secondaryText": "assertive", "context": {"politeness": "assertive"}, "label": "assertive-abuse", "site": f"v81-aliv-pos:{txt[:14]}"})
         random.Random(42).shuffle(rows)
         cut = max(1, int(len(rows) * 0.85))
         train_by_head[h] = rows[:cut]
@@ -771,10 +851,11 @@ def main() -> None:
 
     cached_m2v: dict[int, Any] = {}
     results = []
-    for name, mv, wd, td, hh in [
+    tiers = [("tier_S_compact", 12000, 96, 192, 64)] if args.only_compact else [
         ("tier_S_compact", 12000, 96, 192, 64),
         ("tier_M_medium", 18000, 128, 256, 96),
-    ]:
+    ]
+    for name, mv, wd, td, hh in tiers:
         results.append(run_tier(name, mv, wd, td, hh, train_by_head, val_by_head, eval_by_head, ext_neg, cached_m2v, device, args.out_dir))
 
     (args.out_dir / "ablation_summary.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

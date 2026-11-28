@@ -148,3 +148,41 @@ describe('v8 deep serializer & v8-lite feature helpers', () => {
     expect(rf[31]).toBe(0) // isImgWithUrl
   })
 })
+
+describe('v8.1 real-web precision & duplicate-input fixes', () => {
+  it('handles numeric counter badges, ampersands, and parenthesized visible labels in WCAG 2.5.3', () => {
+    expect(auditRules({ role: 'button', accName: 'Open notifications inbox', context: { visibleLabel: '4' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Shopping Cart', context: { visibleLabel: '35' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: '2962 Likes. Like', context: { visibleLabel: '2,962' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'link', accName: 'Billing and Invoicing', context: { visibleLabel: 'Billing & Invoicing' } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: 'full details of Registered Nurse (RN) - Part Time', context: { visibleLabel: 'Registered Nurse (RN) - Part Time' } })._tag).toBe('Pass')
+    // 4-digit year spelled out still fails WCAG 2.5.3 (W3C ACT 2ee8b8:fail:14)
+    expect(auditRules({ role: 'button', accName: 'two zero two three', context: { visibleLabel: '2023' } })._tag).toBe('Flag')
+  })
+
+  it('skips long nav-bar brand coincidences and keyboard-help menu buttons', () => {
+    const longNav = 'Skip to content Categories Search for anything Business Try Udemy Business Teach on Udemy Learn more My learning Cart Notifications Account Settings Help Center Browse courses across development, business, design, and marketing.'
+    expect(auditRules({ role: 'img', accName: 'Udemy', context: { adjacentVisibleTextNoSelf: longNav } })._tag).toBe('Pass')
+    expect(auditRules({ role: 'button', accName: 'Earn a Degree menu. Goals section. Press the right arrow key to expand submenu' })._tag).toBe('Pass')
+  })
+
+  it('flags repeated short <input> labels without fieldset legend but passes grouped inputs', () => {
+    const badForm = `
+      <form>
+        <label for="ship-name">Name:</label><input id="ship-name" name="ship_name" type="text">
+        <label for="bill-name">Name:</label><input id="bill-name" name="bill_name" type="text">
+      </form>
+    `
+    const badRep = auditHtml(badForm, { mode: 'rules' })
+    expect(badRep.findings.some(f => f.outcome._tag === 'Flag' && f.outcome.ruleId === 'gpu-a11y/duplicate-input-label')).toBe(true)
+
+    const goodForm = `
+      <form>
+        <fieldset><legend>Shipping</legend><label for="ship-name">Name:</label><input id="ship-name" name="ship_name" type="text"></fieldset>
+        <fieldset><legend>Billing</legend><label for="bill-name">Name:</label><input id="bill-name" name="bill_name" type="text"></fieldset>
+      </form>
+    `
+    const goodRep = auditHtml(goodForm, { mode: 'rules' })
+    expect(goodRep.findings.some(f => f.outcome._tag === 'Flag' && f.outcome.ruleId === 'gpu-a11y/duplicate-input-label')).toBe(false)
+  })
+})
