@@ -1,3 +1,4 @@
+import type { LinkPassageKind } from './link-passage.ts'
 import type { LinkPurposeEntry } from './link-purpose.ts'
 import type {
   AriaDescriptionInput,
@@ -42,6 +43,7 @@ interface CdpAxProperty {
 export interface CdpAxNode {
   nodeId: string
   ignored?: boolean
+  ignoredReasons?: CdpAxProperty[]
   role?: { value?: string }
   name?: { value?: string, sources?: CdpAxValueSource[] }
   description?: { value?: string, sources?: CdpAxValueSource[] }
@@ -381,6 +383,24 @@ function hasAriaDescriptionSource(node: CdpAxNode): boolean {
   return hasExplicitAriaDescriptionSource(node)
 }
 
+const AX_HIDDEN_REASONS = new Set(['ariaHiddenElement', 'ariaHiddenSubtree', 'inertElement', 'inertSubtree', 'notRendered', 'notVisible'])
+const AX_PASSAGE_CONTROLS = new Set(['link', 'button', 'togglebutton', 'popupbutton', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'spinbutton', 'switch', 'tab'])
+// Chrome can expose a standalone block as generic, so only cross known inline roles.
+const AX_PASSAGE_INLINE = new Set(['none', 'statictext', 'inlinetextbox', 'text', 'strong', 'emphasis', 'mark', 'code', 'superscript', 'subscript', 'time'])
+
+function axPassageKind(node: CdpAxNode): LinkPassageKind {
+  if (node.ignoredReasons?.some(reason => AX_HIDDEN_REASONS.has(reason.name)))
+    return 'hidden'
+  const role = (node.role?.value ?? '').toLowerCase()
+  if (role === 'paragraph')
+    return 'paragraph'
+  if (role === 'listitem')
+    return 'list-item'
+  if (AX_PASSAGE_CONTROLS.has(role))
+    return 'control'
+  return AX_PASSAGE_INLINE.has(role) ? 'inline' : 'boundary'
+}
+
 const TRAILING_SLASH_RE = /\/+$/
 
 function canonicalizeTargetUrl(rawUrl: string, pageUrl?: string): string {
@@ -590,6 +610,15 @@ export function extractFromAxTreeNodes(
     parent: node => node.parentId ? byId.get(node.parentId) : undefined,
     scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase()),
     pageUrl,
+    passage: {
+      kind: axPassageKind,
+      content: (node) => {
+        const role = (node.role?.value ?? '').toLowerCase()
+        if (role === 'statictext' || role === 'inlinetextbox')
+          return [node.name?.value ?? '']
+        return (node.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child))
+      },
+    },
   })
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }

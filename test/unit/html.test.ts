@@ -3,6 +3,57 @@ import { createAxeSpec } from '../../src/axe.ts'
 import { auditHtml, loadDefaultModelSync } from '../../src/index.ts'
 
 describe('auditHtml & axe adapter', () => {
+  it('resolves generic links from the sentence enclosing the actual link', () => {
+    const report = auditHtml(`
+      <p>For the winter bus timetable, <a id="schedule" href="/r/25">click here</a>.
+        For more information, <a id="unspecified" href="/r/26">click here</a>.</p>
+      <p><a id="after" href="/r/31">Learn more</a> about applying for a fishing permit.</p>
+      <p>Our company recently won several awards. <a id="unrelated" href="/contact">Learn more</a>.</p>
+    `)
+    const status = (id: string) => report.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(status('schedule')).toBe('pass')
+    expect(status('after')).toBe('pass')
+    expect(status('unspecified')).toBe('fail')
+    expect(status('unrelated')).toBe('fail')
+  })
+
+  it('keeps warnings for competing actions and contradictory targets in a paragraph', () => {
+    const report = auditHtml(`
+      <p>For our account privacy policy, <a href="/account/terms-of-service">click here</a>.</p>
+      <p>For our mortgage eligibility and pricing information, <a href="/mortgages">learn more</a> or <a href="/pricing">click here</a>.</p>
+    `, { mode: 'rules' })
+    expect(report.findings.filter(entry => entry.input.role === 'link')).toHaveLength(3)
+  })
+
+  it('isolates an explicitly introduced action from the preceding control', () => {
+    const report = auditHtml(`
+      <p>You can contact <a id="support" href="/customer-service">here</a>, or log in to download your payslips <a id="login" href="/login">here</a>.</p>
+      <p>For our warranty policy, visit <a id="warranty" href="/help/warranties">here</a>.</p>
+      <ul><li><div>Apply for a housing scholarship.</div><a id="outside" href="/scholarships">Learn more</a></li></ul>
+      <p><span style="display:none">Apply for a housing scholarship</span><a id="hidden" href="/scholarships">Learn more</a></p>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => report.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(outcome('support')).toBe('fail')
+    expect(outcome('login')).toBe('pass')
+    expect(outcome('warranty')).toBe('pass')
+    expect(outcome('outside')).toBe('fail')
+    expect(outcome('hidden')).toBe('fail')
+  })
+
+  it('uses the enclosing list item and excludes sibling and nested items', () => {
+    const report = auditHtml(`
+      <ul>
+        <li>Download the hiking permit application <a id="permit" href="/forms/hiking-permit.pdf">here</a>.</li>
+        <li><ul><li>Read the cancellation policy</li></ul><a id="nested" href="/cancellations">Learn more</a></li>
+        <li>Workshop refunds</li>
+        <li><a id="sibling" href="/refunds">Learn more</a></li>
+      </ul>
+    `)
+    const status = (id: string) => report.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(status('permit')).toBe('pass')
+    expect(status('nested')).toBe('fail')
+    expect(status('sibling')).toBe('fail')
+  })
   it('uses a heading for links in the same bounded section', () => {
     const report = auditHtml(`
       <article><h2>Workshop cancellation policy</h2><p>Check the notice period before booking.</p>

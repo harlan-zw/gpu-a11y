@@ -19,7 +19,7 @@ export type V4HeadName = 'accname' | 'aria-label' | 'aria-description' | 'aria-l
 export type ElementRole = 'img' | 'link' | 'button' | 'heading' | 'input'
 
 export interface LinkPurposeEvidence {
-  kind: 'heading' | 'same-destination'
+  kind: 'heading' | 'same-destination' | 'paragraph' | 'list-item'
   text: string
 }
 
@@ -44,7 +44,7 @@ export interface AccNameContext {
   fieldsetLegend?: string
   /** Enclosing sentence, list item, or card text for contextual link/button disambiguation. */
   enclosingText?: string
-  /** Scoped heading or descriptive link text for the same target. */
+  /** Associated text that explains a generic link's purpose. */
   linkPurpose?: LinkPurposeEvidence
   /** Nearest inherited BCP-47 `lang` attribute. */
   lang?: string

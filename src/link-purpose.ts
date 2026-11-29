@@ -1,4 +1,6 @@
+import type { LinkPassageTree } from './link-passage.ts'
 import type { LinkPurposeEvidence, NormalizedAccNameInput } from './types.ts'
+import { findLinkPassage } from './link-passage.ts'
 import { isContextualLinkLabel, isLinkPurposeText, normalizeText } from './rules.ts'
 
 export interface LinkPurposeEntry<Node> {
@@ -10,6 +12,7 @@ interface LinkPurposeTree<Node> {
   parent: (node: Node) => Node | undefined
   scope: (node: Node) => 'wrapper' | 'boundary' | 'root'
   pageUrl?: string
+  passage?: Omit<LinkPassageTree<Node>, 'parent'>
 }
 
 interface ScopedEntry<Node> {
@@ -105,7 +108,7 @@ function findEvidence<Node>(entries: readonly ScopedEntry<Node>[], current: Norm
   return undefined
 }
 
-export function attachLinkPurposeContext<Node>(
+export function attachLinkPurposeContext<Node extends object>(
   entries: readonly LinkPurposeEntry<Node>[],
   tree: LinkPurposeTree<Node>,
 ): void {
@@ -119,6 +122,13 @@ export function attachLinkPurposeContext<Node>(
     const target = linkTarget(input, tree.pageUrl)
     if (!target)
       continue
+    if (tree.passage) {
+      const evidence = findLinkPassage(node, input.context.urlHint, { ...tree.passage, parent: tree.parent })
+      if (evidence) {
+        input.context.linkPurpose = evidence
+        continue
+      }
+    }
     const scopes: Node[] = []
     for (let scope = tree.parent(node), depth = 1; scope && depth <= MAX_DEPTH; scope = tree.parent(scope), depth++) {
       const kind = tree.scope(scope)

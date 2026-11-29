@@ -7,6 +7,7 @@ import type {
   ExtractedAuditBatch,
   NormalizedAccNameInput,
 } from './types.ts'
+import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
 
@@ -792,6 +793,11 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   attachLinkPurposeContext(linkPurposeEntries, {
     parent: node => node.parent,
     scope: node => linkPurposeScope(node.attrs.role || node.tag, node.attrs.style, 'inert' in node.attrs),
+    passage: {
+      kind: node => elementPassageKind(node.tag, (node.attrs.role ?? '').toLowerCase(), node.attrs['aria-hidden'] === 'true'
+      || 'hidden' in node.attrs || linkPurposeScope(node.tag, node.attrs.style, 'inert' in node.attrs) === 'root'),
+      content: node => node.children,
+    },
   })
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
