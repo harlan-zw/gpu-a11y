@@ -336,6 +336,46 @@ const GENERIC_LINK_ONLY = new Set([
   'download',
 ])
 
+const LINK_LABEL_SUFFIX_RE = /[.!…›»→➜]+$/u
+const WELCOME_HEADING_RE = /^welcome(?:\s+to\b|$)/i
+const PURPOSE_WORD_RE = /\p{L}{3,}/u
+const LINK_CONTINUATIONS = new Set([
+  'learn more',
+  'read more',
+  'read full story',
+  'find out more',
+  'see more',
+  'view more',
+  'more',
+  'more info',
+  'more information',
+  'here',
+  'click here',
+  'this link',
+  'details',
+])
+const GENERIC_LINK_PURPOSES = new Set(['home', 'main', 'menu', 'navigation', 'overview', 'welcome', 'links', 'content', 'resources', 'information', 'updates', 'latest', 'latest updates'])
+
+function normalizeLinkLabel(name: string): string {
+  return normalizeText(name).toLowerCase().replace(LINK_LABEL_SUFFIX_RE, '').trimEnd()
+}
+
+export function isContextualLinkLabel(name: string): boolean {
+  return LINK_CONTINUATIONS.has(normalizeLinkLabel(name))
+}
+
+export function isLinkPurposeText(name: string): boolean {
+  const text = normalizeLinkLabel(name)
+  return PURPOSE_WORD_RE.test(text) && !WELCOME_HEADING_RE.test(text) && !RAW_URL_RE.test(text) && !FILE_NAME_RE.test(text)
+    && !GENERIC_LINK_PURPOSES.has(text) && !GENERIC_HEADING_LABELS.has(text) && !LINK_CONTINUATIONS.has(text)
+    && !GENERIC_INTERACTIVE.has(text) && !GENERIC_LINK_ONLY.has(text)
+}
+
+export function hasLinkPurposeEvidence(sample: NormalizedAccNameInput): boolean {
+  const evidence = sample.context.linkPurpose
+  return sample.role === 'link' && Boolean(evidence && isContextualLinkLabel(sample.accName) && isLinkPurposeText(evidence.text))
+}
+
 export function normalizeText(input: string): string {
   return input.normalize('NFKC').replace(WS_RE, ' ').trim()
 }
@@ -359,6 +399,7 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       tableHeaders: ctx.tableHeaders,
       fieldsetLegend: ctx.fieldsetLegend,
       enclosingText: ctx.enclosingText,
+      linkPurpose: ctx.linkPurpose,
       lang: ctx.lang,
     },
   }
@@ -515,7 +556,8 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   }
 
   if (sample.role === 'link' || sample.role === 'button') {
-    if (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && GENERIC_LINK_ONLY.has(lower)))
+    const hasLinkPurpose = hasLinkPurposeEvidence(sample)
+    if (!hasLinkPurpose && (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && (GENERIC_LINK_ONLY.has(lower) || isContextualLinkLabel(name)))))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
 
     const wordCount = name.split(' ').length
@@ -530,7 +572,7 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     }
 
     // Flag repeated short labels on links pointing to distinct URLs, or on uncontextualized buttons.
-    if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
+    if (sample.role === 'link' && !hasLinkPurpose && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
 
     // Flag unambiguous destination contradictions on short links (e.g. href="/privacy-policy" labeled "Terms of Service").

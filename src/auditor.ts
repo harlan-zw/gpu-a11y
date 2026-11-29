@@ -15,7 +15,7 @@ import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
-import { auditRules, normalizeAccNameInput, normalizeText, SOFT_ARBITER_RULES } from './rules.ts'
+import { auditRules, hasLinkPurposeEvidence, normalizeAccNameInput, normalizeText, SOFT_ARBITER_RULES } from './rules.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
 const PDF_DOWNLOAD_LABEL_RE = /^download pdf ([a-z0-9]+(?:[-_][a-z0-9]+)+)\.pdf$/i
@@ -48,6 +48,23 @@ function applyPdfLinkContext(input: NormalizedAccNameInput, outcome: AuditOutcom
     confidence: 0.85,
     reason: 'The link names the PDF described by nearby text',
   }
+}
+
+export function applyLinkPurposeEvidence(input: NormalizedAccNameInput, outcome: AuditOutcome): AuditOutcome {
+  if (outcome._tag === 'Flag' && outcome.source === 'model' && outcome.defect === 'ambiguous-in-context' && hasLinkPurposeEvidence(input)) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.85,
+      reason: 'The associated text explains the purpose of the link',
+    }
+  }
+  return outcome
+}
+
+function applyHybridLinkContext(input: NormalizedAccNameInput, outcome: AuditOutcome): AuditOutcome {
+  return applyPdfLinkContext(input, applyLinkPurposeEvidence(input, outcome))
 }
 
 /** Audit a single accessible name using deterministic rules, the int8 model, or both (hybrid). */
@@ -117,7 +134,7 @@ export function auditWithModel(
     }
   }
 
-  return mode === 'hybrid' ? applyPdfLinkContext(sample, outcome) : outcome
+  return mode === 'hybrid' ? applyHybridLinkContext(sample, outcome) : outcome
 }
 
 /** Summarize audited entries into a structured report. */
@@ -319,7 +336,7 @@ export async function auditBatchAsync(
     })
     for (let j = 0; j < pendingIndices.length; j++) {
       const outcome = preds[j].outcome
-      outcomes[pendingIndices[j]] = mode === 'hybrid' ? applyPdfLinkContext(pendingInputs[j], outcome) : outcome
+      outcomes[pendingIndices[j]] = mode === 'hybrid' ? applyHybridLinkContext(pendingInputs[j], outcome) : outcome
     }
   }
 

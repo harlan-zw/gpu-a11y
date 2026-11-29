@@ -1,3 +1,4 @@
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type {
   AriaDescriptionInput,
   AriaLabelInput,
@@ -6,6 +7,7 @@ import type {
   ExtractedAuditBatch,
   NormalizedAccNameInput,
 } from './types.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
 
 interface HtmlNode {
@@ -560,6 +562,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   indexNodes(root)
 
   const accNames: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<HtmlNode>[] = []
   const ariaLabels: AriaLabelInput[] = []
   const ariaDescriptions: AriaDescriptionInput[] = []
   const ariaLives: AriaLiveInput[] = []
@@ -659,7 +662,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
             ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
             : rawEnclosing
 
-          accNames.push({
+          const item: NormalizedAccNameInput = {
             role,
             accName,
             selector,
@@ -676,7 +679,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               enclosingText,
               lang: findNearestLang(node),
             },
-          })
+          }
+          accNames.push(item)
+          if (role === 'link' || role === 'heading' || role === 'button')
+            linkPurposeEntries.push({ node, input: item })
         }
 
         // Head 1 (`aria-label`): explicit aria-label on landmarks, dialogs, tables, inputs, buttons, links.
@@ -783,6 +789,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
     }
   }
 
+  attachLinkPurposeContext(linkPurposeEntries, {
+    parent: node => node.parent,
+    scope: node => linkPurposeScope(node.attrs.role || node.tag, node.attrs.style, 'inert' in node.attrs),
+  })
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 

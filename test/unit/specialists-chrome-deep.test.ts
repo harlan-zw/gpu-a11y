@@ -271,6 +271,20 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(report.failed).toBe(3)
   })
 
+  it('keeps a supported link purpose in the deep cascade and still reports a visible-label mismatch', async () => {
+    const deep = await createDeepAuditor({
+      device: 'cpu',
+      failThreshold: 0.5,
+      accNameScorer: async prompts => prompts.map(() => ({ failProb: 0.95, defect: 'ambiguous-in-context' })),
+    })
+    const result = await deep.auditHtml(`
+      <article><h2>Community grants for libraries</h2><a id="supported" href="/grants">Learn more</a></article>
+      <article><h2>Workshop fees</h2><a id="mismatch" href="/fees" aria-label="Learn more">See fees</a></article>
+    `)
+    expect(result.entries.find(entry => entry.input.selector === 'a#supported')?.outcome.status).toBe('pass')
+    expect(result.findings.find(entry => entry.input.selector === 'a#mismatch')?.outcome).toMatchObject({ ruleId: 'gpu-a11y/label-in-name' })
+  })
+
   it('extracts fieldset legend, heading section body, input visibleLabel, and audits WCAG 2.4.2 page titles', () => {
     expect(auditPageTitle('').status).toBe('fail')
     expect(auditPageTitle('Vite + Vue + TS').status).toBe('fail')

@@ -1,3 +1,4 @@
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type {
   AriaDescriptionInput,
   AriaLabelInput,
@@ -9,6 +10,7 @@ import type {
   PageAuditReport,
 } from './types.ts'
 import { auditExtractedBatch } from './auditor.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { normalizeText } from './rules.ts'
 
@@ -429,6 +431,7 @@ export function extractFromAxTreeNodes(
   const bodyProse = proseParts.length > 0 ? normalizeText(proseParts.join(' ')).slice(0, 3000) : undefined
 
   const accNames: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<CdpAxNode>[] = []
   const ariaLabels: AriaLabelInput[] = []
   const ariaDescriptions: AriaDescriptionInput[] = []
   const ariaLives: AriaLiveInput[] = []
@@ -466,7 +469,7 @@ export function extractFromAxTreeNodes(
         ? [attrs?.name, attrs?.id, attrs?.autocomplete].filter(Boolean).join(' ')
         : (attrs?.href ?? attrs?.src ?? '')
 
-      accNames.push({
+      const item: NormalizedAccNameInput = {
         role: mappedRole,
         accName,
         selector,
@@ -482,7 +485,10 @@ export function extractFromAxTreeNodes(
           enclosingText: enclosingText || undefined,
           lang: attrs?.lang ?? pageLang,
         },
-      })
+      }
+      accNames.push(item)
+      if (mappedRole === 'link' || mappedRole === 'heading' || mappedRole === 'button')
+        linkPurposeEntries.push({ node, input: item })
     }
 
     // 2. Head 1 (`aria-label`)
@@ -580,6 +586,11 @@ export function extractFromAxTreeNodes(
     }
   }
 
+  attachLinkPurposeContext(linkPurposeEntries, {
+    parent: node => node.parentId ? byId.get(node.parentId) : undefined,
+    scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase()),
+    pageUrl,
+  })
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 

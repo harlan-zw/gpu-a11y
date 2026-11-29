@@ -1,4 +1,6 @@
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
 
 export interface DomElementLike {
@@ -14,6 +16,7 @@ export interface DomElementLike {
 
 export interface DomRootLike {
   querySelectorAll: (selector: string) => Iterable<DomElementLike> | ArrayLike<DomElementLike>
+  baseURI?: string
 }
 
 function getAdjacentTextNoSelf(el: DomElementLike): string {
@@ -69,6 +72,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
   }
 
   const items: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<DomElementLike>[] = []
   let idx = 0
 
   for (const el of nodes) {
@@ -132,7 +136,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     if (!role || !accName)
       continue
 
-    items.push({
+    const item: NormalizedAccNameInput = {
       role,
       accName,
       selector: buildSelector(el),
@@ -144,7 +148,10 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         visibleLabel,
         isDownload,
       },
-    })
+    }
+    items.push(item)
+    if (role === 'link' || role === 'heading' || role === 'button')
+      linkPurposeEntries.push({ node: el, input: item })
   }
 
   const targetSets = new Map<string, Set<string>>()
@@ -168,5 +175,10 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     }
   }
 
+  attachLinkPurposeContext(linkPurposeEntries, {
+    parent: node => node.parentElement ?? undefined,
+    scope: node => linkPurposeScope((node.getAttribute('role') || node.tagName).toLowerCase(), node.getAttribute('style'), node.hasAttribute('inert')),
+    pageUrl: root.baseURI,
+  })
   return items
 }
