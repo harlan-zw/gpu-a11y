@@ -5,6 +5,7 @@ import type {
   AuditOutcome,
   ElementAuditEntry,
   ExtractedAuditBatch,
+  NormalizedAccNameInput,
   PageAuditReport,
   SemanticModel,
   V4HeadName,
@@ -14,13 +15,39 @@ import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
-import { auditRules, normalizeAccNameInput, SOFT_ARBITER_RULES } from './rules.ts'
+import { auditRules, normalizeAccNameInput, normalizeText, SOFT_ARBITER_RULES } from './rules.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
+const PDF_DOWNLOAD_LABEL_RE = /^download pdf ([a-z0-9]+(?:[-_][a-z0-9]+)+)\.pdf$/i
+const QUERY_OR_FRAGMENT_RE = /[?#]/
+const TITLE_WORD_RE = /[a-z]{3,}/g
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+function applyPdfLinkContext(input: NormalizedAccNameInput, outcome: AuditOutcome): AuditOutcome {
+  if (input.role !== 'link' || outcome.defect !== 'filename-or-code')
+    return outcome
+
+  const stem = PDF_DOWNLOAD_LABEL_RE.exec(normalizeText(input.accName).toLowerCase())?.[1]
+  const target = input.context.urlHint.split(QUERY_OR_FRAGMENT_RE, 1)[0]?.split('/').at(-1)?.toLowerCase()
+  if (!stem || target !== `${stem}.pdf`)
+    return outcome
+
+  const titleWords = new Set(stem.match(TITLE_WORD_RE))
+  const contextWords = new Set(input.context.adjacentVisibleTextNoSelf.toLowerCase().match(TITLE_WORD_RE))
+  if (titleWords.size < 3 || ![...titleWords].some(word => contextWords.has(word)))
+    return outcome
+
+  return {
+    _tag: 'Pass',
+    status: 'pass',
+    defect: 'ok',
+    confidence: 0.85,
+    reason: 'The link names the PDF described by nearby text',
+  }
 }
 
 /** Audit a single accessible name using deterministic rules, the int8 model, or both (hybrid). */
@@ -90,7 +117,7 @@ export function auditWithModel(
     }
   }
 
-  return outcome
+  return mode === 'hybrid' ? applyPdfLinkContext(sample, outcome) : outcome
 }
 
 /** Summarize audited entries into a structured report. */
@@ -290,8 +317,10 @@ export async function auditBatchAsync(
       failThreshold: options?.failThreshold,
       reviewThreshold: options?.reviewThreshold,
     })
-    for (let j = 0; j < pendingIndices.length; j++)
-      outcomes[pendingIndices[j]] = preds[j].outcome
+    for (let j = 0; j < pendingIndices.length; j++) {
+      const outcome = preds[j].outcome
+      outcomes[pendingIndices[j]] = mode === 'hybrid' ? applyPdfLinkContext(pendingInputs[j], outcome) : outcome
+    }
   }
 
   const entries: ElementAuditEntry[] = normalized.map((input, i) => ({

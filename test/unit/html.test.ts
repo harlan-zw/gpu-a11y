@@ -23,6 +23,22 @@ describe('auditHtml & axe adapter', () => {
     })
   })
 
+  it('keeps a named PDF link when related text supports its purpose', () => {
+    const html = `
+      <title>Hosting guides</title>
+      <p>Host your application in the Oracle Cloud with Django and containers.
+        <a id="matching" href="/hosting-django-on-oracle.pdf?download=1">Download PDF hosting-django-on-oracle.pdf</a>
+      </p>
+      <p>Host your application in the Oracle Cloud with Django and containers.
+        <a id="mismatched" href="/download-1024.pdf">Download PDF hosting-django-on-oracle.pdf</a>
+      </p>
+    `
+    const report = auditHtml(html)
+    expect(report.entries.find(entry => entry.input.selector === 'a#matching')?.outcome.status).toBe('pass')
+    expect(report.findings.find(entry => entry.input.selector === 'a#mismatched')?.outcome.defect).toBe('filename-or-code')
+    expect(auditHtml(html, { mode: 'model' }).findings.find(entry => entry.input.selector === 'a#matching')?.outcome.defect).toBe('filename-or-code')
+  })
+
   it('catches semantic defects in HTML while keeping valid brand links and decorative images clean', () => {
     const html = `
       <header>
