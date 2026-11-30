@@ -10,6 +10,48 @@ describe('auditHtml & axe adapter', () => {
     ])
   })
 
+  it('keeps long header attributes out of cart context and link findings', () => {
+    const styleData = 'cart > '.repeat(90_000)
+    const report = auditHtml(`
+      <nav><div><a id="count" href="/cart">0</a></div>
+        <header data-settings='${styleData}
+          <a id="attribute-link" href="/cart">1</a>'>Shop supplies</header>
+      </nav>
+    `, { mode: 'rules' })
+
+    const links = report.entries.filter(({ input }) => input.role === 'link')
+    expect(links.map(({ input, outcome }) => [input.selector, outcome.status]))
+      .toEqual([['a#count', 'fail']])
+    expect(links[0]?.outcome).toMatchObject({ ruleId: 'gpu-a11y/cart-count' })
+  })
+
+  it('keeps a cart label that follows a long attribute', () => {
+    const styleData = 'x'.repeat(32_000)
+    const report = auditHtml(`<a href="/cart" data-settings="${styleData}" aria-label="Shopping cart (0)">0</a>`, { mode: 'rules' })
+
+    expect(report.entries.find(({ input }) => input.role === 'link')?.input.accName).toBe('Shopping cart (0)')
+    expect(report.findings).toEqual([])
+  })
+
+  it('keeps normal recovery when an unquoted attribute contains a stray quote', () => {
+    const html = `<div data-label=it's>Menu</div><a href="/cart" aria-label="Shopping cart (0)">0</a>`
+    const report = auditHtml(html, { mode: 'rules' })
+
+    expect(report.entries.find(({ input }) => input.role === 'link')?.input.accName).toBe('Shopping cart (0)')
+  })
+
+  it('only reports a floating cart count when its source wrapper is active', () => {
+    const html = `
+      <div id="floatingCart" class="floating-cart hidden"><a id="hidden-count" href="/cart">0</a></div>
+      <header data-settings='${'cart > '.repeat(90_000)}'>Shop supplies</header>
+      <nav><div><a id="count" href="/cart">0</a></div></nav>
+    `
+    const report = auditHtml(html, { mode: 'rules' })
+    const cartWarnings = report.findings.filter(({ outcome }) => outcome._tag === 'Flag' && outcome.ruleId === 'gpu-a11y/cart-count')
+
+    expect(cartWarnings.map(({ input }) => input.selector)).toEqual(['a#count'])
+  })
+
   it.each([
     '<a href="/cart" title="View your cart">0</a>',
     '<a href="/cart" aria-describedby="cart-label">0</a><p id="cart-label">View shopping bag</p>',
