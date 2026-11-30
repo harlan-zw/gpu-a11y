@@ -341,7 +341,15 @@ const WELCOME_HEADING_RE = /^welcome(?:\s+to\b|$)/i
 const PURPOSE_WORD_RE = /\p{L}{3,}/u
 const LINK_PATH_WORD_RE = /[\p{L}\p{N}]+/gu
 const DIACRITIC_RE = /\p{M}/gu
-const BARE_LINK_ACTIONS = new Set(['open', 'read', 'see', 'view'])
+const GENERIC_REPEATED_LINK_LABELS = new Set([
+  'clickable link',
+  'open',
+  'read',
+  'see',
+  'social icon',
+  'view',
+])
+const ENGLISH_LOCALE_ROOT_RE = /^\/en-[a-z]{2}\/?$/i
 const RELATIVE_PRODUCT_GROUP_RE = /^(?:related|similar) (?:items|products)$/
 const GENERIC_LINK_PATH_WORDS = new Set(['account', 'article', 'content', 'data', 'detail', 'document', 'download', 'edit', 'entry', 'file', 'image', 'item', 'open', 'page', 'photo', 'picture', 'post', 'profile', 'read', 'report', 'result', 'see', 'show', 'story', 'view', 'visit'])
 const LINK_CONTINUATIONS = new Set([
@@ -369,14 +377,15 @@ export function isContextualLinkLabel(name: string): boolean {
   return LINK_CONTINUATIONS.has(normalizeLinkLabel(name))
 }
 
-export function isBareLinkAction(name: string): boolean {
-  return BARE_LINK_ACTIONS.has(normalizeLinkLabel(name))
+export function isGenericRepeatedLinkLabel(name: string): boolean {
+  return GENERIC_REPEATED_LINK_LABELS.has(normalizeLinkLabel(name))
 }
 
 export function isLinkPurposeText(name: string): boolean {
   const text = normalizeLinkLabel(name)
   return PURPOSE_WORD_RE.test(text) && !WELCOME_HEADING_RE.test(text) && !RAW_URL_RE.test(text) && !FILE_NAME_RE.test(text)
-    && !GENERIC_LINK_PURPOSES.has(text) && !GENERIC_HEADING_LABELS.has(text) && !LINK_CONTINUATIONS.has(text) && !BARE_LINK_ACTIONS.has(text)
+    && !GENERIC_LINK_PURPOSES.has(text) && !GENERIC_HEADING_LABELS.has(text) && !LINK_CONTINUATIONS.has(text)
+    && !GENERIC_REPEATED_LINK_LABELS.has(text)
     && !GENERIC_INTERACTIVE.has(text) && !GENERIC_LINK_ONLY.has(text)
 }
 
@@ -384,12 +393,20 @@ function isRepeatedShortLink(sample: NormalizedAccNameInput): boolean {
   if (sample.role !== 'link' || !sample.context.urlHint || sample.context.duplicateCount < 2)
     return false
   const wordCount = normalizeText(sample.accName).split(' ').length
-  return wordCount === 1 || (wordCount <= 3 && sample.context.duplicateCount >= 3)
+  return wordCount === 1 || isGenericRepeatedLinkLabel(sample.accName) || (wordCount <= 3 && sample.context.duplicateCount >= 3)
 }
 
 export function isLinkPurposeCandidate(sample: NormalizedAccNameInput): boolean {
   return sample.role === 'link' && (isContextualLinkLabel(sample.accName)
-    || (isRepeatedShortLink(sample) && (isLinkPurposeText(sample.accName) || isBareLinkAction(sample.accName))))
+    || (isRepeatedShortLink(sample) && (isLinkPurposeText(sample.accName) || isGenericRepeatedLinkLabel(sample.accName))))
+}
+
+function isUnqualifiedEnglishLocaleLink(sample: NormalizedAccNameInput): boolean {
+  const { urlHint } = sample.context
+  if (normalizeLinkLabel(sample.accName) !== 'english' || !URL.canParse(urlHint, 'https://relative.invalid'))
+    return false
+  const target = new URL(urlHint, 'https://relative.invalid')
+  return (target.protocol === 'https:' || target.protocol === 'http:') && ENGLISH_LOCALE_ROOT_RE.test(target.pathname)
 }
 
 export function hasLinkPurposeEvidence(sample: NormalizedAccNameInput): boolean {
@@ -637,8 +654,10 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     }
 
     if (isRepeatedShortLink(sample) && !hasLinkPurpose && !hasRepeatedLinkTargetEvidence(sample)) {
-      if (sample.context.linkContextInspected && !isBareLinkAction(name) && !RELATIVE_PRODUCT_GROUP_RE.test(normalizeLinkLabel(name)))
+      if (sample.context.linkContextInspected && !isGenericRepeatedLinkLabel(name)
+        && !RELATIVE_PRODUCT_GROUP_RE.test(normalizeLinkLabel(name)) && !isUnqualifiedEnglishLocaleLink(sample)) {
         return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Check whether the repeated link label identifies each destination', 0.55, 'review')
+      }
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
     }
 

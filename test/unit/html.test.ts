@@ -49,6 +49,42 @@ describe('auditHtml & axe adapter', () => {
     expect(status('scoped-view')).toBe('pass')
   })
 
+  it.each(['Clickable link', 'Social Icon'])('fails repeated links labeled %s when their targets stay unclear', (label) => {
+    const result = auditHtml(`
+      <div><a href="/people/rowan">Rowan Ellis</a><a id="unscoped" href="/people/rowan">${label}</a></div>
+      <div><a href="/people/lee">Lee Kim</a><a href="/people/lee">${label}</a></div>
+      <article><a href="/people/lee">Lee Kim</a><a id="explained" href="/people/lee">${label}</a></article>
+    `)
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome
+    expect(outcome('unscoped')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/duplicate-interactive' })
+    expect(outcome('explained')?.status).toBe('pass')
+  })
+
+  it('keeps profile links in menus with named triggers available for review', () => {
+    const result = auditHtml(`
+      <div><a href="/member/1">Rowan Ellis</a><ul><li><a id="profile" href="/member/1">View Profile</a></li></ul></div>
+      <div><a href="/member/2">Lee Kim</a><ul><li><a href="/member/2">View Profile</a></li></ul></div>
+      <div><a href="/member/3">Sam Chen</a><ul><li><a href="/member/3">View Profile</a></li></ul></div>
+    `, { mode: 'rules' })
+    expect(result.entries.find(entry => entry.input.selector === 'a#profile')?.outcome.status).toBe('review')
+  })
+
+  it('fails repeated unqualified names for distinct regional versions', () => {
+    const result = auditHtml(`
+      <nav aria-label="Choose your language">
+        <a id="regional" href="/en-CA/">English</a><a href="/en-AU/">English</a>
+        <a id="named" href="/en-GB/">English (United Kingdom)</a>
+      </nav>
+      <nav aria-label="Help articles">
+        <a id="article" href="/en-GB/help">English</a><a href="/en-CA/help">English</a>
+      </nav>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome
+    expect(outcome('regional')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/duplicate-interactive' })
+    expect(outcome('named')?.status).toBe('pass')
+    expect(outcome('article')?.status).toBe('review')
+  })
+
   it('keeps a repeated product collection label from borrowing an individual product name', () => {
     const result = auditHtml(`
       <article><a href="/products/oak-table">Oak table</a><a id="product" href="/products/oak-table">Similar Products</a></article>

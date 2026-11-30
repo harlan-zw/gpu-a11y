@@ -1,7 +1,7 @@
 import type { LinkPassageTree } from './link-passage.ts'
 import type { LinkPurposeEvidence, NormalizedAccNameInput } from './types.ts'
 import { contradictsNamedTopic, findLinkPassage } from './link-passage.ts'
-import { isBareLinkAction, isContextualLinkLabel, isLinkPurposeCandidate, isLinkPurposeText } from './rules.ts'
+import { isContextualLinkLabel, isGenericRepeatedLinkLabel, isLinkPurposeCandidate, isLinkPurposeText } from './rules.ts'
 
 export interface LinkPurposeEntry<Node> {
   node: Node
@@ -230,13 +230,13 @@ export function attachLinkPurposeContext<Node extends object>(
   }
 
   for (const [input, { target, scopes }] of candidates) {
-    const bareAction = isBareLinkAction(input.accName)
+    const genericLabel = isGenericRepeatedLinkLabel(input.accName)
     for (const scope of scopes) {
       const items = indexes.get(scope)!
       if (items.length > MAX_SCOPE_ENTRIES)
         break
       const card = tree.scope(scope) === 'card'
-      const evidence = findEvidence(items, input, target, scopes, tree.parent, !bareAction || card, () => card || hasCardPeer(scope, target, tree, indexes))
+      const evidence = findEvidence(items, input, target, scopes, tree.parent, !genericLabel || card, () => card || hasCardPeer(scope, target, tree, indexes))
       if (evidence) {
         input.context.linkPurpose = evidence
         break
