@@ -3,6 +3,7 @@ import type { ElementAuditEntry as AuditEntry, SemanticModel } from '../../src/t
 import type { RecallCase, RecallDefect, RecallFamily, RecallFinding } from './recall-score.ts'
 import type { Snapshot } from './store.ts'
 import { auditExtractedBatch } from '../../src/auditor.ts'
+import { hasCartPopup } from '../../src/cart-count.ts'
 import { extractFromAxTreeNodes } from '../../src/chrome.ts'
 import { sha256 } from './targets.ts'
 
@@ -215,6 +216,7 @@ export function evaluateRecallPage(
       lang: attrs.lang,
       isDownload: Object.hasOwn(attrs, 'download'),
       hasAriaDescAttr: ['aria-describedby', 'aria-description', 'aria-errormessage'].some(attr => Boolean(attrs[attr])),
+      cartPopup: hasCartPopup(attrs['aria-controls'], attrs['aria-haspopup']),
       selector: marker,
     })
   }

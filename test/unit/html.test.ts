@@ -3,6 +3,27 @@ import { createAxeSpec } from '../../src/axe.ts'
 import { auditAccName, auditHtml, loadDefaultModelSync } from '../../src/index.ts'
 
 describe('auditHtml & axe adapter', () => {
+  it('flags a cart count beside an unrelated wishlist link', () => {
+    const result = auditHtml('<nav><div><a href="/wishlist">Wishlist</a><a href="/checkout/cart">0</a></div></nav>')
+    expect(result.findings.map(entry => entry.outcome)).toMatchObject([
+      { status: 'fail', ruleId: 'gpu-a11y/cart-count', defect: 'ambiguous-in-context' },
+    ])
+  })
+
+  it.each([
+    '<a href="/cart" title="View your cart">0</a>',
+    '<a href="/cart" aria-describedby="cart-label">0</a><p id="cart-label">View shopping bag</p>',
+    '<div><div><div><a href="/cart">0</a></div></div><div>My Cart</div></div>',
+    '<a href="/basket" aria-controls="bag">0</a><div id="bag" hidden>Shopping bag</div>',
+    '<a href="/cart" aria-label="Shopping cart, 0 items">0</a>',
+    '<a href="/cs/cart">0</a>',
+    '<nav style="display: none"><a href="/cart">0</a></nav>',
+    '<a href="/comments/page/3">3</a>',
+  ])('leaves supported cart labels and other number links clear (%s)', (html) => {
+    const result = auditHtml(html, { mode: 'rules' })
+    expect(result.findings.some(({ outcome }) => outcome._tag === 'Flag' && outcome.ruleId === 'gpu-a11y/cart-count')).toBe(false)
+  })
+
   it('keeps repeated category names with matching destinations clear', () => {
     const result = auditHtml(`
       <nav aria-label="Weekend gear">

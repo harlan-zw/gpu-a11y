@@ -469,6 +469,7 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       enclosingText: ctx.enclosingText,
       linkPurpose: ctx.linkPurpose,
       linkContextInspected: ctx.linkContextInspected,
+      unlabeledCartCount: ctx.unlabeledCartCount,
       lang: ctx.lang,
     },
   }
@@ -625,6 +626,9 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   }
 
   if (sample.role === 'link' || sample.role === 'button') {
+    if (sample.role === 'link' && sample.context.unlabeledCartCount)
+      return flag('ambiguous-in-context', 'gpu-a11y/cart-count', 'Cart link gives only the item count')
+
     const hasLinkPurpose = hasLinkPurposeEvidence(sample)
     if (!hasLinkPurpose && (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && (GENERIC_LINK_ONLY.has(lower) || isContextualLinkLabel(name)))))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')

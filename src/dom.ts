@@ -1,5 +1,6 @@
 import type { LinkPurposeEntry } from './link-purpose.ts'
 import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
 import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
@@ -11,6 +12,7 @@ export interface DomElementLike {
   childNodes?: ArrayLike<{ nodeType: number, textContent: string | null }>
   getAttribute: (name: string) => string | null
   hasAttribute: (name: string) => boolean
+  checkVisibility?: () => boolean
   closest?: (selector: string) => DomElementLike | null
   querySelector?: (selector: string) => DomElementLike | null
   querySelectorAll: (selector: string) => Iterable<DomElementLike> | ArrayLike<DomElementLike>
@@ -38,14 +40,24 @@ function getAdjacentTextNoSelf(el: DomElementLike): string {
   return normalizeText(full.replace(selfText, ''))
 }
 
-function isHiddenElement(el: DomElementLike): boolean {
+function isHiddenElement(el: DomElementLike, checkInlineStyle = false): boolean {
   let cur: DomElementLike | null = el
   while (cur) {
-    if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true')
+    if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true'
+      || (checkInlineStyle && linkPurposeScope('div', cur.getAttribute('style'), cur.hasAttribute('inert')) === 'root')) {
       return true
+    }
     cur = cur.parentElement
   }
   return false
+}
+
+function elementChildren(node: DomElementLike): (DomElementLike | string)[] {
+  return Array.from(node.childNodes ?? []).flatMap((child): (DomElementLike | string)[] => {
+    if (child.nodeType === 3)
+      return [child.textContent ?? '']
+    return child.nodeType === 1 && 'getAttribute' in child ? [child as unknown as DomElementLike] : []
+  })
 }
 
 const WS_SPLIT_RE = /\s+/
@@ -151,6 +163,18 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         isDownload,
       },
     }
+    if (tag === 'a' && role === 'link' && el.childNodes && isCartCount(accName, urlHint)
+      && el.checkVisibility?.() !== false && !isHiddenElement(el, true)
+      && confirmsUnlabeledCartCount(el, {
+        parent: current => current.parentElement ?? undefined,
+        children: current => elementChildren(current).filter(child => typeof child === 'string' || !isHiddenElement(child, true)),
+        namingText: current => current.getAttribute('aria-label') || current.getAttribute('alt') || undefined,
+        description: el.getAttribute('aria-description') || el.getAttribute('title')
+          || el.getAttribute('aria-describedby') || el.getAttribute('aria-labelledby') || undefined,
+        controlsPopup: hasCartPopup(el.getAttribute('aria-controls'), el.getAttribute('aria-haspopup')),
+      })) {
+      item.context.unlabeledCartCount = true
+    }
     items.push(item)
     if (role === 'link' || role === 'heading' || role === 'button')
       linkPurposeEntries.push({ node: el, input: item })
@@ -184,11 +208,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     passage: {
       kind: node => elementPassageKind(node.tagName.toLowerCase(), (node.getAttribute('role') ?? '').toLowerCase(), node.getAttribute('aria-hidden') === 'true'
       || node.hasAttribute('hidden') || linkPurposeScope(node.tagName.toLowerCase(), node.getAttribute('style'), node.hasAttribute('inert')) === 'root'),
-      content: node => Array.from(node.childNodes ?? []).flatMap((child): (DomElementLike | string)[] => {
-        if (child.nodeType === 3)
-          return [child.textContent ?? '']
-        return child.nodeType === 1 && 'getAttribute' in child ? [child as unknown as DomElementLike] : []
-      }),
+      content: elementChildren,
     },
   })
   return items

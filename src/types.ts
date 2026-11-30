@@ -48,6 +48,8 @@ export interface AccNameContext {
   linkPurpose?: LinkPurposeEvidence
   /** The extractor inspected the link's own context in a page tree. */
   linkContextInspected?: true
+  /** A direct cart link exposes only a count and has no cart wording in its local context. */
+  unlabeledCartCount?: true
   /** Nearest inherited BCP-47 `lang` attribute. */
   lang?: string
 }

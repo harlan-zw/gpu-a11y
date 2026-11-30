@@ -7,6 +7,7 @@ import type {
   ExtractedAuditBatch,
   NormalizedAccNameInput,
 } from './types.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
 import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
@@ -192,11 +193,13 @@ function parseHtml(html: string): HtmlNode {
   return root
 }
 
-function isHiddenNode(node: HtmlNode): boolean {
+function isHiddenNode(node: HtmlNode, checkInlineStyle = false): boolean {
   let cur: HtmlNode | undefined = node
   while (cur && cur.tag !== '#root') {
-    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true')
+    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true'
+      || (checkInlineStyle && linkPurposeScope('div', cur.attrs.style, 'inert' in cur.attrs) === 'root')) {
       return true
+    }
     cur = cur.parent
   }
   return false
@@ -680,6 +683,17 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               enclosingText,
               lang: findNearestLang(node),
             },
+          }
+          if (node.tag === 'a' && role === 'link' && isCartCount(accName, urlHint)
+            && !isHiddenNode(node, true)
+            && confirmsUnlabeledCartCount(node, {
+              parent: current => current.parent,
+              children: current => current.children.filter(child => typeof child === 'string' || !isHiddenNode(child, true)),
+              namingText: current => current.attrs['aria-label'] || current.attrs.alt,
+              description: node.attrs['aria-description'] || node.attrs.title || node.attrs['aria-describedby'] || node.attrs['aria-labelledby'],
+              controlsPopup: hasCartPopup(node.attrs['aria-controls'], node.attrs['aria-haspopup']),
+            })) {
+            item.context.unlabeledCartCount = true
           }
           accNames.push(item)
           if (role === 'link' || role === 'heading' || role === 'button')

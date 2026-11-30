@@ -11,6 +11,7 @@ import type {
   PageAuditReport,
 } from './types.ts'
 import { auditExtractedBatch } from './auditor.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { isLinkPurposeCandidate, normalizeText } from './rules.ts'
@@ -63,6 +64,7 @@ interface DomAttrEnrichment {
   placeholder?: string
   isDownload?: boolean
   hasAriaDescAttr?: boolean
+  cartPopup?: boolean
   lang?: string
   selector?: string
 }
@@ -345,6 +347,7 @@ async function fetchDomAttrsViaCdp(
             placeholder: attrs.placeholder,
             isDownload: 'download' in attrs,
             hasAriaDescAttr: Boolean(attrs['aria-describedby'] || attrs['aria-description'] || attrs['aria-errormessage']),
+            cartPopup: hasCartPopup(attrs['aria-controls'], attrs['aria-haspopup']),
             lang: attrs.lang,
             selector,
           } satisfies DomAttrEnrichment,
@@ -530,6 +533,17 @@ export function extractFromAxTreeNodes(
           enclosingText: enclosingText || undefined,
           lang: attrs?.lang ?? pageLang,
         },
+      }
+      if (mappedRole === 'link' && attrs?.tag === 'a' && isCartCount(accName, urlHint)
+        && node.parentId && byId.get(node.parentId)?.childIds?.includes(node.nodeId)
+        && confirmsUnlabeledCartCount(node, {
+          parent: current => current.parentId ? byId.get(current.parentId) : undefined,
+          children: current => (current.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child && axPassageKind(child) !== 'hidden')),
+          namingText: current => current.ignored ? undefined : current.name?.value,
+          description: node.description?.value,
+          controlsPopup: Boolean(attrs.cartPopup),
+        })) {
+        item.context.unlabeledCartCount = true
       }
       accNames.push(item)
       if (mappedRole === 'link' || mappedRole === 'heading' || mappedRole === 'button')
