@@ -188,7 +188,7 @@ export function parseJudgeRows(input: string): JudgeRow[] {
   })
 }
 
-function bootstrap(sites: { numerator: number, denominator: number }[], seed: string): readonly [number, number] | null {
+export function bootstrapSiteRatio(sites: { numerator: number, denominator: number }[], seed: string): readonly [number, number] | null {
   if (sites.length < 2)
     return null
   const random = rng(seed)
@@ -316,7 +316,7 @@ export function scoreSample(key: SampleKey, judgements: JudgeRow[]): Precision {
         sites: sites.size,
         population_coverage: group.covered / group.population,
         precision,
-        ci_95: bootstrap(rows, `${key.seed}\0${group.field}\0${group.value}`),
+        ci_95: bootstrapSiteRatio(rows, `${key.seed}\0${group.field}\0${group.value}`),
         below_90: precision === null ? null : precision < 0.90,
       }
     }),

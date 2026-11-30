@@ -8,6 +8,8 @@ import { parseArgs } from 'node:util'
 import { auditCorpus, loadEngine } from './audit.ts'
 import { crawlCorpus } from './crawl.ts'
 import { publicFetcher } from './network.ts'
+import { parseRecallKey, runRecallSample } from './recall-run.ts'
+import { parseRecallLabels, scoreRecall } from './recall-score.ts'
 import { startReplayPool } from './replay-pool.ts'
 import { diffRuns, reportRun } from './report.ts'
 import { parseJudgeRows, sampleRun, scoreSample } from './sample.ts'
@@ -15,7 +17,7 @@ import { get, openCorpus } from './store.ts'
 import { buildTargets, parseManifest, readExclusions } from './targets.ts'
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
-const usage = 'Usage: node bench/corpus-10k/cli.ts <targets|crawl|audit|report|diff|sample|score> [options]'
+const usage = 'Usage: node bench/corpus-10k/cli.ts <targets|crawl|audit|report|diff|sample|score|recall-sample|recall-score> [options]'
 
 function physicalPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : join(physicalPath(dirname(path)), path.split(sep).at(-1)!)
@@ -65,6 +67,7 @@ async function main(): Promise<void> {
       'out-dir': { type: 'string' },
       'key': { type: 'string' },
       'labels': { type: 'string' },
+      'exclude-sites': { type: 'string', multiple: true },
     },
   })
   if (!command || command === '--help' || command === '-h' || values.help) {
@@ -72,13 +75,15 @@ async function main(): Promise<void> {
     return
   }
   const optionsByCommand: Record<string, string[]> = {
-    targets: ['tranco', 'training-domains', 'count', 'reserve', 'lang', 'all-scripts', 'seed', 'output'],
-    crawl: ['cache', 'manifest', 'concurrency', 'max-attempts', 'wait-for-retries'],
-    audit: ['cache', 'engine', 'version', 'mode', 'workers'],
-    report: ['cache', 'limit'],
-    diff: ['cache'],
-    sample: ['cache', 'size', 'seed', 'out-dir'],
-    score: ['key', 'labels'],
+    'targets': ['tranco', 'training-domains', 'count', 'reserve', 'lang', 'all-scripts', 'seed', 'output'],
+    'crawl': ['cache', 'manifest', 'concurrency', 'max-attempts', 'wait-for-retries'],
+    'audit': ['cache', 'engine', 'version', 'mode', 'workers'],
+    'report': ['cache', 'limit'],
+    'diff': ['cache'],
+    'sample': ['cache', 'size', 'seed', 'out-dir'],
+    'score': ['key', 'labels'],
+    'recall-sample': ['cache', 'count', 'out-dir', 'seed', 'size', 'workers', 'exclude-sites'],
+    'recall-score': ['key', 'labels'],
   }
   if (!Object.hasOwn(optionsByCommand, command))
     throw new Error(usage)
@@ -111,7 +116,29 @@ async function main(): Promise<void> {
     output(scoreSample(key, grades))
     return
   }
+  if (command === 'recall-score') {
+    if (positionals.length)
+      throw new Error('Supply the recall key and labels with --key and --labels.')
+    const key = parseRecallKey(JSON.parse(await readFile(required(values.key, '--key'), 'utf8')))
+    const labels = parseRecallLabels(await readFile(required(values.labels, '--labels'), 'utf8'))
+    output({ samples: key.samples, pages: key.pages, weightsSha256: key.weightsSha256, axeVersion: key.axeVersion, chromiumVersion: key.chromiumVersion, ...scoreRecall(key.cases, labels) })
+    return
+  }
   const dir = outsideRepo(values.cache ?? join(homedir(), 'scratch', 'gpu-a11y-10k'))
+  if (command === 'recall-sample') {
+    if (positionals.length)
+      throw new Error('Supply the recall sample options without a run ID.')
+    output(await runRecallSample({
+      cache: dir,
+      folder: outsideRepo(required(values['out-dir'], '--out-dir')),
+      pages: Number(values.count ?? '130'),
+      size: Number(values.size ?? '500'),
+      seed: required(values.seed, '--seed'),
+      lanes: Number(values.workers ?? '4'),
+      exclusions: values['exclude-sites'] ?? [],
+    }))
+    return
+  }
   if (command === 'crawl') {
     if (positionals.length)
       throw new Error('Supply the target file with --manifest.')

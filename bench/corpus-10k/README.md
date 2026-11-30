@@ -149,3 +149,71 @@ Before selecting new training data, exclude every domain in `targets.json`, incl
 **Training data firewall.** Keep the snapshots, blind samples, judge labels, and precision reports for evaluation and error analysis.
 Never train on labels produced by Codex, OpenAI, Gemini, or other proprietary models.
 Use only MIT, Apache-2.0, CC-BY-4.0, or CC0-1.0 training data.
+
+## Measure recall on cached pages
+
+Use a sealed English corpus and a task-specific seed. Install `dev-browser`
+with Chromium and the workspace dependencies before running the sample.
+
+```bash
+recall="$HOME/scratch/gpu-a11y-recall-first"
+node bench/corpus-10k/cli.ts recall-sample --cache "$corpus" \
+  --count 130 --size 500 --workers 4 --seed recall-first \
+  --exclude-sites "$HOME/scratch/previous-page-manifest.json" \
+  --out-dir "$recall"
+```
+
+Repeat `--exclude-sites` for earlier cohorts. Each file accepts a recall
+manifest, an array of site strings, or page objects with `site` keys.
+The sampler picks one cached page per site and samples sites by stack.
+Chromium inventories visible elements before either auditor's result affects selection.
+Element sampling gives smaller families room in the sample.
+The report weights cases by their site and family selection probabilities.
+Estimates apply to the frame with one frozen page per site.
+
+The seven families cover links, buttons, fields, headings, images, descriptions,
+and status text. Each element enters one family. A control's primary role takes
+precedence over its secondary description or status. The sample includes elements
+that v9 skips and elements that v9 passes. Chromium blocks site scripts and
+network access on the render tab. Stock axe sees the same rendered DOM.
+Live interface states require a separate capture.
+
+Give judges only `blind.jsonl`. Grade the element's sampled family. Use
+`unknown` when the evidence cannot establish a verdict. Each failure needs
+one defect from this list:
+
+- `missing-name`
+- `unclear-purpose`
+- `label-mismatch`
+- `unclear-heading`
+- `bad-alt`
+- `unclear-description`
+- `unclear-status`
+
+Use `missing-name` for an element that requires an accessible name and has none.
+Use `bad-alt` for demonstrably unsuitable image text. A decorative image can
+have empty alt text. Keep visual judgments that require the image as `unknown`.
+
+```jsonl
+{"id":"example-a","grade":"fail","defect":"missing-name"}
+{"id":"example-b","grade":"pass"}
+{"id":"example-c","grade":"unknown"}
+```
+
+```bash
+node bench/corpus-10k/cli.ts recall-score \
+  --key "$recall/private-key.json" \
+  --labels "$recall/labels.jsonl" > "$recall/recall.json"
+```
+
+The report counts skipped elements, passes, and findings. It measures
+extraction coverage, recall among extracted defects, and end-to-end recall.
+Site bootstrap intervals use sites with labeled defects.
+Strict recall uses failures. The second readout includes review findings.
+A finding must match the labeled defect on that element. Read small positive
+counts by family before comparing rates.
+
+Keep raw captures, the page manifest, and the verdict key private.
+Repeat the same command and options to resume a capture in the same directory.
+Use a new directory if the capture recipe or browser version changes.
+Use a new seed and directory for a fresh comparison.
