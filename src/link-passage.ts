@@ -64,7 +64,7 @@ function topicTerms(text: string): Set<string> {
   }))
 }
 
-function contradictsNamedTopic(text: string, target: string): boolean {
+export function contradictsNamedTopic(text: string, target: string): boolean {
   const named = DISTINCT_TOPICS.filter(topic => topic.test(text))
   const linked = DISTINCT_TOPICS.filter(topic => topic.test(target))
   return named.length === 1 && linked.length === 1 && named[0] !== linked[0]

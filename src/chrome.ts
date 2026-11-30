@@ -13,7 +13,7 @@ import type {
 import { auditExtractedBatch } from './auditor.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
-import { normalizeText } from './rules.ts'
+import { isContextualLinkLabel, normalizeText } from './rules.ts'
 
 export interface CdpSessionLike {
   send: (method: string, params?: Record<string, unknown>) => Promise<any>
@@ -401,6 +401,31 @@ function axPassageKind(node: CdpAxNode): LinkPassageKind {
   return AX_PASSAGE_INLINE.has(role) ? 'inline' : 'boundary'
 }
 
+function inAxTreeOrder(entries: readonly LinkPurposeEntry<CdpAxNode>[], byId: ReadonlyMap<string, CdpAxNode>): LinkPurposeEntry<CdpAxNode>[] {
+  const byNode = new Map(entries.map(entry => [entry.node.nodeId, entry]))
+  const ordered: LinkPurposeEntry<CdpAxNode>[] = []
+  const visited = new Set<string>()
+  for (const node of byId.values()) {
+    if (node.parentId && byId.has(node.parentId))
+      continue
+    const pending = [node.nodeId]
+    while (pending.length) {
+      const id = pending.pop()!
+      if (visited.has(id))
+        continue
+      visited.add(id)
+      const entry = byNode.get(id)
+      if (entry)
+        ordered.push(entry)
+      const children = byId.get(id)?.childIds ?? []
+      for (let index = children.length - 1; index >= 0; index--)
+        pending.push(children[index]!)
+    }
+  }
+  // Partial CDP trees can omit childIds for nodes that still have a parentId.
+  return ordered.concat(entries.filter(entry => !visited.has(entry.node.nodeId)))
+}
+
 const TRAILING_SLASH_RE = /\/+$/
 
 function canonicalizeTargetUrl(rawUrl: string, pageUrl?: string): string {
@@ -606,20 +631,22 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  attachLinkPurposeContext(linkPurposeEntries, {
-    parent: node => node.parentId ? byId.get(node.parentId) : undefined,
-    scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase()),
-    pageUrl,
-    passage: {
-      kind: axPassageKind,
-      content: (node) => {
-        const role = (node.role?.value ?? '').toLowerCase()
-        if (role === 'statictext' || role === 'inlinetextbox')
-          return [node.name?.value ?? '']
-        return (node.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child))
+  if (linkPurposeEntries.some(({ input }) => input.role === 'link' && isContextualLinkLabel(input.accName))) {
+    attachLinkPurposeContext(inAxTreeOrder(linkPurposeEntries, byId), {
+      parent: node => node.parentId ? byId.get(node.parentId) : undefined,
+      scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase(), undefined, axPassageKind(node) === 'hidden'),
+      pageUrl,
+      passage: {
+        kind: axPassageKind,
+        content: (node) => {
+          const role = (node.role?.value ?? '').toLowerCase()
+          if (role === 'statictext' || role === 'inlinetextbox')
+            return [node.name?.value ?? '']
+          return (node.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child))
+        },
       },
-    },
-  })
+    })
+  }
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 

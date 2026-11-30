@@ -247,6 +247,18 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(batch.accNames[0]?.context.linkPurpose).toBeUndefined()
   })
 
+  it('finds the heading that precedes a card link in Chrome tree order', () => {
+    const nodes: CdpAxNode[] = [
+      { nodeId: '1', role: { value: 'article' }, childIds: ['2', '3'] },
+      { nodeId: '2', parentId: '1', role: { value: 'generic' }, childIds: ['4'] },
+      { nodeId: '3', parentId: '1', role: { value: 'link' }, name: { value: 'Read more' }, backendDOMNodeId: 3 },
+      { nodeId: '4', parentId: '2', role: { value: 'heading' }, name: { value: 'Winter bus timetable' } },
+    ]
+    const attrs = new Map([[3, { tag: 'a', href: '/buses/winter-timetable' }]])
+    const result = extractFromAxTreeNodes(nodes, attrs)
+    expect(result.accNames.find(entry => entry.role === 'link')?.context.linkPurpose).toEqual({ kind: 'heading', text: 'Winter bus timetable' })
+  })
+
   it('cascades unresolved accname items to Tier-2 deep scorer while keeping solved lite specialists fast', async () => {
     const seenPrompts: string[] = []
     const deep = await createDeepAuditor({

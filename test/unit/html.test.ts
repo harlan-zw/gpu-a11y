@@ -91,6 +91,64 @@ describe('auditHtml & axe adapter', () => {
     expect(outcome('mismatch')).toMatchObject({ ruleId: 'gpu-a11y/label-in-name' })
   })
 
+  it('uses the one heading in a card through nested wrappers', () => {
+    const result = auditHtml(`
+      <article>
+        <div><header><div><h2>Winter bus timetable</h2></div></header></div>
+        <div><div><div><a id="bus" href="/entry/102">Read more</a></div></div></div>
+      </article>
+      <article><div><h2>Housing assistance grants</h2></div>
+        <a id="other" href="/tax/brackets">Read more</a>
+      </article>
+      <article><div><div><h2>Working with tour guides</h2></div></div>
+        <a id="shared-word" href="/dining/with-friends">Read more</a>
+      </article>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(outcome('bus')).toBe('pass')
+    expect(outcome('other')).toBe('fail')
+    expect(outcome('shared-word')).toBe('fail')
+  })
+
+  it('keeps a card link clear when a link around its heading names the same destination', () => {
+    const result = auditHtml(`
+      <article>
+        <a href="/trees/102"><h2>Double crimson hawthorn</h2></a>
+        <div><a id="same" href="/trees/102">Learn more</a></div>
+        <div><a id="other" href="/trees/103">Learn more</a></div>
+      </article>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(outcome('same')).toBe('pass')
+    expect(outcome('other')).toBe('fail')
+  })
+
+  it('keeps a generic topic when the entire heading matches the destination slug', () => {
+    const result = auditHtml(`
+      <article><div><h2>About Us</h2></div><p><a id="about" href="/pages/about-us">Read more</a></p></article>
+      <article><div><h2>About Us</h2></div><p><a id="service" href="/pages/about-refunds">Read more</a></p></article>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(outcome('about')).toBe('pass')
+    expect(outcome('service')).toBe('fail')
+  })
+
+  it('keeps repeated cards separate and requires a specific heading', () => {
+    const result = auditHtml(`
+      <div>
+        <div><div><h2>Local bird migration</h2></div><div><a id="birds" href="/story/301">Read more</a></div></div>
+        <div><div><h2>Waterfront trail access</h2></div><div><a id="trail" href="/story/302">Read more</a></div></div>
+        <div><a id="orphan" href="/story/303">Read more</a></div>
+      </div>
+      <section><h2>Ready to learn more?</h2><a id="vague" href="/entry/104">Learn more</a></section>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(outcome('birds')).toBe('pass')
+    expect(outcome('trail')).toBe('pass')
+    expect(outcome('orphan')).toBe('fail')
+    expect(outcome('vague')).toBe('fail')
+  })
+
   it('recognizes a generic label with a trailing arrow', () => {
     const report = auditHtml('<main><a href="/guide">Learn more →</a></main>', { mode: 'rules' })
     expect(report.findings.find(entry => entry.input.role === 'link')?.outcome).toMatchObject({ ruleId: 'gpu-a11y/generic-interactive' })
