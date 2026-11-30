@@ -11,7 +11,7 @@ import type {
   PageAuditReport,
 } from './types.ts'
 import { auditExtractedBatch } from './auditor.ts'
-import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount, isCartDismissal } from './cart-count.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { isLinkPurposeCandidate, normalizeText } from './rules.ts'
@@ -540,6 +540,7 @@ export function extractFromAxTreeNodes(
           parent: current => current.parentId ? byId.get(current.parentId) : undefined,
           children: current => (current.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child && axPassageKind(child) !== 'hidden')),
           namingText: current => current.ignored ? undefined : current.name?.value,
+          dismissesCart: current => !current.ignored && current.role?.value === 'button' && isCartDismissal(current.name?.value),
           description: node.description?.value,
           controlsPopup: Boolean(attrs.cartPopup),
         })) {

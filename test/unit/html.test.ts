@@ -24,6 +24,27 @@ describe('auditHtml & axe adapter', () => {
     expect(result.findings.some(({ outcome }) => outcome._tag === 'Flag' && outcome.ruleId === 'gpu-a11y/cart-count')).toBe(false)
   })
 
+  it.each([
+    { count: '0', label: '', neighbor: '', expected: ['a#count'] },
+    { count: '0', label: '<span>My cart</span>', neighbor: '', expected: [] },
+    { count: '<span style="display:none">0</span>', label: '', neighbor: '', expected: [] },
+    { count: '0', label: '', neighbor: '<div><span>My cart</span></div>', expected: [] },
+    {
+      count: '0',
+      label: '',
+      neighbor: '<div><div><div><header><h2>Shopping cart</h2><button>Close cart</button></header></div></div></div>',
+      expected: ['a#count'],
+    },
+  ])('uses the cart link’s own wrapper when the surrounding menu is large ($count $label $neighbor)', ({ count, label, neighbor, expected }) => {
+    const menu = '<li><a href="/supplies">Shop supplies</a></li>'.repeat(40)
+    const report = auditHtml(`<nav><ul>${menu}<li><a id="count" href="/cart">${count}</a>${label}</li>${neighbor ? `<li>${neighbor}</li>` : ''}</ul></nav>`, { mode: 'rules' })
+    const cartWarnings = report.findings
+      .filter(({ outcome }) => outcome._tag === 'Flag' && outcome.ruleId === 'gpu-a11y/cart-count')
+      .map(({ input }) => input.selector)
+
+    expect(cartWarnings).toEqual(expected)
+  })
+
   it('keeps repeated category names with matching destinations clear', () => {
     const result = auditHtml(`
       <nav aria-label="Weekend gear">

@@ -7,7 +7,7 @@ import type {
   ExtractedAuditBatch,
   NormalizedAccNameInput,
 } from './types.ts'
-import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount, isCartDismissal } from './cart-count.ts'
 import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
@@ -207,14 +207,16 @@ function isHiddenNode(node: HtmlNode, checkInlineStyle = false): boolean {
 
 const SR_ONLY_CLASS_RE = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i
 
-function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false): string {
+function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false, checkInlineStyle = false): string {
   const parts: string[] = []
   let len = 0
   function visit(cur: HtmlNode): void {
     if (len >= maxChars || cur === exclude)
       return
-    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true' || cur.tag === 'svg')
+    if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true' || cur.tag === 'svg'
+      || (checkInlineStyle && linkPurposeScope('div', cur.attrs.style, 'inert' in cur.attrs) === 'root')) {
       return
+    }
     if (skipNonSpoken && (cur.tag === 'kbd' || (cur.attrs.class && SR_ONLY_CLASS_RE.test(cur.attrs.class))))
       return
     for (const child of cur.children) {
@@ -690,6 +692,9 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               parent: current => current.parent,
               children: current => current.children.filter(child => typeof child === 'string' || !isHiddenNode(child, true)),
               namingText: current => current.attrs['aria-label'] || current.attrs.alt,
+              dismissesCart: current => (current.attrs.role ?? current.tag) === 'button'
+                && isCartDismissal(current.attrs['aria-label'] || collectVisibleText(current, undefined, 32, false, true)),
+              exposedLinkText: () => node.attrs['aria-label'] || collectVisibleText(node, undefined, 12, false, true),
               description: node.attrs['aria-description'] || node.attrs.title || node.attrs['aria-describedby'] || node.attrs['aria-labelledby'],
               controlsPopup: hasCartPopup(node.attrs['aria-controls'], node.attrs['aria-haspopup']),
             })) {

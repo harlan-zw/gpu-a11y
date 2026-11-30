@@ -1,6 +1,6 @@
 import type { LinkPurposeEntry } from './link-purpose.ts'
 import type { ElementRole, NormalizedAccNameInput } from './types.ts'
-import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount } from './cart-count.ts'
+import { confirmsUnlabeledCartCount, hasCartPopup, isCartCount, isCartDismissal } from './cart-count.ts'
 import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
@@ -8,6 +8,7 @@ import { normalizeText } from './rules.ts'
 export interface DomElementLike {
   tagName: string
   textContent: string | null
+  innerText?: string
   parentElement: DomElementLike | null
   childNodes?: ArrayLike<{ nodeType: number, textContent: string | null }>
   getAttribute: (name: string) => string | null
@@ -58,6 +59,12 @@ function elementChildren(node: DomElementLike): (DomElementLike | string)[] {
       return [child.textContent ?? '']
     return child.nodeType === 1 && 'getAttribute' in child ? [child as unknown as DomElementLike] : []
   })
+}
+
+function exposedElementText(el: DomElementLike): string {
+  // Rendered text excludes counts and captions hidden by CSS.
+  // eslint-disable-next-line unicorn/prefer-dom-node-text-content
+  return el.getAttribute('aria-label') || (el.innerText ?? el.textContent ?? '')
 }
 
 const WS_SPLIT_RE = /\s+/
@@ -169,6 +176,9 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         parent: current => current.parentElement ?? undefined,
         children: current => elementChildren(current).filter(child => typeof child === 'string' || !isHiddenElement(child, true)),
         namingText: current => current.getAttribute('aria-label') || current.getAttribute('alt') || undefined,
+        dismissesCart: current => (current.getAttribute('role') ?? current.tagName).toLowerCase() === 'button'
+          && isCartDismissal(exposedElementText(current)),
+        exposedLinkText: () => exposedElementText(el),
         description: el.getAttribute('aria-description') || el.getAttribute('title')
           || el.getAttribute('aria-describedby') || el.getAttribute('aria-labelledby') || undefined,
         controlsPopup: hasCartPopup(el.getAttribute('aria-controls'), el.getAttribute('aria-haspopup')),
