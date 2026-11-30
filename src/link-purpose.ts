@@ -1,7 +1,7 @@
 import type { LinkPassageTree } from './link-passage.ts'
 import type { LinkPurposeEvidence, NormalizedAccNameInput } from './types.ts'
 import { contradictsNamedTopic, findLinkPassage } from './link-passage.ts'
-import { isContextualLinkLabel, isLinkPurposeText } from './rules.ts'
+import { isBareLinkAction, isContextualLinkLabel, isLinkPurposeCandidate, isLinkPurposeText } from './rules.ts'
 
 export interface LinkPurposeEntry<Node> {
   node: Node
@@ -136,13 +136,14 @@ function findEvidence<Node>(
   target: string,
   ancestors: readonly Node[],
   parent: LinkPurposeTree<Node>['parent'],
+  canUsePeer: boolean,
   ownsCard: () => boolean,
 ): LinkPurposeEvidence | undefined {
   const at = entries.findIndex(entry => entry.input === current)
   const heading = entries.slice(0, at).findLastIndex(entry => entry.input.role === 'heading')
   const nextHeading = entries.findIndex((entry, index) => index > at && entry.input.role === 'heading')
   const section = entries.slice(heading + 1, nextHeading === -1 ? undefined : nextHeading)
-  const peer = section.find(entry => entry.input !== current && entry.target === target && isLinkPurposeText(entry.input.accName))
+  const peer = canUsePeer && section.find(entry => entry.input !== current && entry.target === target && isLinkPurposeText(entry.input.accName))
   if (peer)
     return { kind: 'same-destination', text: peer.input.accName }
 
@@ -152,7 +153,7 @@ function findEvidence<Node>(
   // A link around the heading appears before the heading in document order.
   for (let node = parent(preceding.node), depth = 1; node && depth < preceding.depth; node = parent(node), depth++) {
     const titleLink = entries.find(entry => entry.node === node && entry.target === target && isLinkPurposeText(entry.input.accName))
-    if (titleLink)
+    if (canUsePeer && titleLink)
       return { kind: 'same-destination', text: titleLink.input.accName }
   }
   if (!isCardHeading(preceding.input.accName) || !section.every(entry => entry.target === target))
@@ -163,8 +164,10 @@ function findEvidence<Node>(
   if (contradictsNamedTopic(text, destination))
     return undefined
   const card = singleHeadingCard(entries) === preceding
-  if (preceding.depth === 1 || ((preceding.depth === 2 || card) && cardHeadingMatchesTarget(destination, text)))
+  if ((preceding.depth === 1 && isContextualLinkLabel(current.accName))
+    || ((preceding.depth <= 2 || card) && cardHeadingMatchesTarget(destination, text))) {
     return { kind: 'heading', text }
+  }
   if (card && isOpaqueCardTarget(destination) && ownsCard())
     return { kind: 'heading', text }
   return undefined
@@ -177,13 +180,14 @@ export function attachLinkPurposeContext<Node extends object>(
   const candidates = new Map<NormalizedAccNameInput, { target: string, scopes: Node[] }>()
   const indexes = new Map<Node, ScopedEntry<Node>[]>()
   for (const { input, node } of entries) {
-    if (input.role !== 'link' || !isContextualLinkLabel(input.accName))
+    if (!isLinkPurposeCandidate(input))
       continue
     if (tree.scope(node) === 'root')
       continue
     const target = linkTarget(input, tree.pageUrl)
     if (!target)
       continue
+    input.context.linkContextInspected = true
     if (tree.passage) {
       const evidence = findLinkPassage(node, input.context.urlHint, { ...tree.passage, parent: tree.parent })
       if (evidence) {
@@ -226,11 +230,13 @@ export function attachLinkPurposeContext<Node extends object>(
   }
 
   for (const [input, { target, scopes }] of candidates) {
+    const bareAction = isBareLinkAction(input.accName)
     for (const scope of scopes) {
       const items = indexes.get(scope)!
       if (items.length > MAX_SCOPE_ENTRIES)
         break
-      const evidence = findEvidence(items, input, target, scopes, tree.parent, () => tree.scope(scope) === 'card' || hasCardPeer(scope, target, tree, indexes))
+      const card = tree.scope(scope) === 'card'
+      const evidence = findEvidence(items, input, target, scopes, tree.parent, !bareAction || card, () => card || hasCardPeer(scope, target, tree, indexes))
       if (evidence) {
         input.context.linkPurpose = evidence
         break

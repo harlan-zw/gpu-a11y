@@ -13,7 +13,7 @@ import type {
 import { auditExtractedBatch } from './auditor.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
-import { isContextualLinkLabel, normalizeText } from './rules.ts'
+import { isLinkPurposeCandidate, normalizeText } from './rules.ts'
 
 export interface CdpSessionLike {
   send: (method: string, params?: Record<string, unknown>) => Promise<any>
@@ -631,7 +631,7 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  if (linkPurposeEntries.some(({ input }) => input.role === 'link' && isContextualLinkLabel(input.accName))) {
+  if (linkPurposeEntries.some(({ input }) => isLinkPurposeCandidate(input))) {
     attachLinkPurposeContext(inAxTreeOrder(linkPurposeEntries, byId), {
       parent: node => node.parentId ? byId.get(node.parentId) : undefined,
       scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase(), undefined, axPassageKind(node) === 'hidden'),

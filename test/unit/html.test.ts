@@ -1,8 +1,70 @@
 import { describe, expect, it } from 'vitest'
 import { createAxeSpec } from '../../src/axe.ts'
-import { auditHtml, loadDefaultModelSync } from '../../src/index.ts'
+import { auditAccName, auditHtml, loadDefaultModelSync } from '../../src/index.ts'
 
 describe('auditHtml & axe adapter', () => {
+  it('keeps repeated category names with matching destinations clear', () => {
+    const result = auditHtml(`
+      <nav aria-label="Weekend gear">
+        <a href="/women/hiking-shoes">Shoes</a><a href="/men/trail-shoes">Shoes</a>
+        <a href="/women/bj%C3%B6rn-borg">Björn Borg</a>
+        <a href="/men/bjorn-borg">Björn Borg</a>
+        <a href="/kids/bjorn-borg">Björn Borg</a>
+      </nav>
+    `)
+    expect(result.findings.filter(entry => entry.input.role === 'link')).toEqual([])
+  })
+
+  it('uses a repeated link’s own card, while leaving unresolved repetitions for review', () => {
+    const result = auditHtml(`
+      <article><h2>Solar demonstration</h2><a id="explained" href="/projects/solar-demo">View report</a></article>
+      <article><a id="unknown" href="/records/7">View report</a></article>
+      <article><a href="/records/8">View report</a></article>
+      <a id="photos" href="/projects/solar/photos">Photos</a><a href="/projects/wind/photos">Photos</a>
+      <a id="generic" href="/one">Read more</a><a href="/two">Read more</a>
+    `, { mode: 'rules' })
+    const outcome = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome
+    expect(outcome('explained')?.status).toBe('pass')
+    expect(outcome('unknown')).toMatchObject({ status: 'review', ruleId: 'gpu-a11y/duplicate-interactive' })
+    expect(outcome('photos')?.status).toBe('review')
+    expect(outcome('generic')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/generic-interactive' })
+  })
+
+  it('keeps an explicit destination contradiction when a short label repeats', () => {
+    const result = auditHtml('<a id="terms" href="/terms-of-service">Privacy</a><a href="/privacy-policy">Privacy</a>', { mode: 'rules' })
+    expect(result.entries.find(entry => entry.input.selector === 'a#terms')?.outcome).toMatchObject({
+      status: 'fail',
+      ruleId: 'gpu-a11y/link-href-contradiction',
+    })
+  })
+
+  it('keeps unscoped action links from borrowing purpose from nearby links', () => {
+    const result = auditHtml(`
+      <div><a href="/boats">River boats</a><a id="view" href="/boats">View</a></div>
+      <div><a href="/lakes">Inland lakes</a><a href="/lakes">View</a></div>
+      <article><a href="/parks">National parks</a><a id="scoped-view" href="/parks">View</a></article>
+    `)
+    const status = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(status('view')).toBe('fail')
+    expect(status('scoped-view')).toBe('pass')
+  })
+
+  it('keeps a repeated product collection label from borrowing an individual product name', () => {
+    const result = auditHtml(`
+      <article><a href="/products/oak-table">Oak table</a><a id="product" href="/products/oak-table">Similar Products</a></article>
+      <article><a href="/products/pine-table">Pine table</a><a href="/products/pine-table">Similar Products</a></article>
+      <a id="collection" href="/collections/similar-products">Similar Products</a>
+    `)
+    const status = (id: string) => result.entries.find(entry => entry.input.selector === `a#${id}`)?.outcome.status
+    expect(status('product')).toBe('fail')
+    expect(status('collection')).toBe('pass')
+  })
+
+  it('retains the duplicate failure for inputs that only supply a repeat count', () => {
+    expect(auditAccName({ role: 'link', accName: 'View report', context: { urlHint: '/records/7', duplicateCount: 3 } }, { mode: 'rules' }))
+      .toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/duplicate-interactive' })
+  })
+
   it('resolves generic links from the sentence enclosing the actual link', () => {
     const report = auditHtml(`
       <p>For the winter bus timetable, <a id="schedule" href="/r/25">click here</a>.

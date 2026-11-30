@@ -15,7 +15,7 @@ import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
-import { auditRules, hasLinkPurposeEvidence, normalizeAccNameInput, normalizeText, SOFT_ARBITER_RULES } from './rules.ts'
+import { auditRules, hasLinkPurposeEvidence, hasRepeatedLinkTargetEvidence, normalizeAccNameInput, normalizeText, SOFT_ARBITER_RULES } from './rules.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
 const PDF_DOWNLOAD_LABEL_RE = /^download pdf ([a-z0-9]+(?:[-_][a-z0-9]+)+)\.pdf$/i
@@ -51,14 +51,13 @@ function applyPdfLinkContext(input: NormalizedAccNameInput, outcome: AuditOutcom
 }
 
 export function applyLinkPurposeEvidence(input: NormalizedAccNameInput, outcome: AuditOutcome): AuditOutcome {
-  if (outcome._tag === 'Flag' && outcome.source === 'model' && outcome.defect === 'ambiguous-in-context' && hasLinkPurposeEvidence(input)) {
-    return {
-      _tag: 'Pass',
-      status: 'pass',
-      defect: 'ok',
-      confidence: 0.85,
-      reason: 'The associated text explains the purpose of the link',
-    }
+  if (outcome._tag !== 'Flag' || outcome.source !== 'model' || outcome.defect !== 'ambiguous-in-context')
+    return outcome
+  const reason = hasLinkPurposeEvidence(input)
+    ? 'The associated text explains the purpose of the link'
+    : hasRepeatedLinkTargetEvidence(input) ? 'The link label matches its destination path' : undefined
+  if (reason) {
+    return { _tag: 'Pass', status: 'pass', defect: 'ok', confidence: 0.85, reason }
   }
   return outcome
 }

@@ -44,8 +44,10 @@ export interface AccNameContext {
   fieldsetLegend?: string
   /** Enclosing sentence, list item, or card text for contextual link/button disambiguation. */
   enclosingText?: string
-  /** Associated text that explains a generic link's purpose. */
+  /** Associated text that explains a generic or repeated link's purpose. */
   linkPurpose?: LinkPurposeEvidence
+  /** The extractor inspected the link's own context in a page tree. */
+  linkContextInspected?: true
   /** Nearest inherited BCP-47 `lang` attribute. */
   lang?: string
 }
