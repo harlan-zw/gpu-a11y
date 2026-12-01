@@ -2,6 +2,7 @@ import type { AccNameInput, AuditOutcome, DefectClass, NormalizedAccNameInput } 
 
 const WS_RE = /\s+/g
 const FILE_EXT_RE = /\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b/i
+const FILE_NAME_RE = /^[^\s<>]+\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)(?:[?#]\S*)?$/i
 const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capture|pxl|mvimg)[_\-\s]?\d{2,}/i
 const DATE_SEQ_RE = /^\d{6,8}[_-]\d{1,4}$/
 const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
@@ -335,6 +336,83 @@ const GENERIC_LINK_ONLY = new Set([
   'download',
 ])
 
+const LINK_LABEL_SUFFIX_RE = /(?:\s*[›»→➔➜➝➞⟶▶▸►>])+$|\.{2,}$|[!?]+$/u
+const PURPOSE_WORD_RE = /\p{L}{2,}/u
+const WELCOME_HEADING_RE = /^welcome(?:\s+to\b[\s\S]*)?$/i
+const GENERIC_REPEATED_LINK_LABELS = new Set([
+  'open',
+  'read',
+  'see',
+  'view',
+])
+const LINK_CONTINUATIONS = new Set([
+  'learn more',
+  'read more',
+  'read full story',
+  'find out more',
+  'see more',
+  'view more',
+  'more',
+  'more info',
+  'more information',
+  'here',
+  'click here',
+  'this link',
+  'details',
+])
+const GENERIC_LINK_PURPOSES = new Set([
+  'home',
+  'main',
+  'menu',
+  'navigation',
+  'overview',
+  'welcome',
+  'links',
+  'content',
+  'resources',
+  'information',
+  'updates',
+  'latest',
+  'latest updates',
+])
+
+function normalizeLinkLabel(name: string): string {
+  return normalizeText(name).toLowerCase().replace(LINK_LABEL_SUFFIX_RE, '').trimEnd()
+}
+
+export function isContextualLinkLabel(name: string): boolean {
+  return LINK_CONTINUATIONS.has(normalizeLinkLabel(name))
+}
+
+export function isGenericRepeatedLinkLabel(name: string): boolean {
+  return GENERIC_REPEATED_LINK_LABELS.has(normalizeLinkLabel(name))
+}
+
+export function isLinkPurposeText(name: string): boolean {
+  const text = normalizeLinkLabel(name)
+  return PURPOSE_WORD_RE.test(text) && !WELCOME_HEADING_RE.test(text) && !RAW_URL_RE.test(text) && !FILE_NAME_RE.test(text)
+    && !GENERIC_LINK_PURPOSES.has(text) && !GENERIC_HEADING_LABELS.has(text) && !LINK_CONTINUATIONS.has(text)
+    && !GENERIC_REPEATED_LINK_LABELS.has(text)
+    && !GENERIC_INTERACTIVE.has(text) && !GENERIC_LINK_ONLY.has(text)
+}
+
+function isRepeatedShortLink(sample: NormalizedAccNameInput): boolean {
+  if (sample.role !== 'link' || !sample.context.urlHint || sample.context.duplicateCount < 2)
+    return false
+  const wordCount = normalizeText(sample.accName).split(' ').length
+  return wordCount === 1 || (wordCount <= 3 && sample.context.duplicateCount >= 3)
+}
+
+export function isLinkPurposeCandidate(sample: NormalizedAccNameInput): boolean {
+  return sample.role === 'link' && (isContextualLinkLabel(sample.accName)
+    || (isRepeatedShortLink(sample) && (isLinkPurposeText(sample.accName) || isGenericRepeatedLinkLabel(sample.accName))))
+}
+
+export function hasLinkPurposeEvidence(sample: NormalizedAccNameInput): boolean {
+  const evidence = sample.context.linkPurpose
+  return Boolean(evidence && isLinkPurposeCandidate(sample) && isLinkPurposeText(evidence.text))
+}
+
 export function normalizeText(input: string): string {
   return input.normalize('NFKC').replace(WS_RE, ' ').trim()
 }
@@ -358,6 +436,7 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       tableHeaders: ctx.tableHeaders,
       fieldsetLegend: ctx.fieldsetLegend,
       enclosingText: ctx.enclosingText,
+      linkPurpose: ctx.linkPurpose,
       lang: ctx.lang,
     },
   }
@@ -429,7 +508,8 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   }
 
   // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6).
-  if (!sample.context.isDownload && (FILE_EXT_RE.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
+  const filenamePattern = sample.role === 'link' && !name.includes('<') ? FILE_NAME_RE : FILE_EXT_RE
+  if (!sample.context.isDownload && (filenamePattern.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
   // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" and JS/Vue API symbols like "useHead" on docs links/buttons/headings are valid text.
@@ -513,7 +593,8 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   }
 
   if (sample.role === 'link' || sample.role === 'button') {
-    if (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && GENERIC_LINK_ONLY.has(lower)))
+    const hasLinkPurpose = hasLinkPurposeEvidence(sample)
+    if (!hasLinkPurpose && (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && (GENERIC_LINK_ONLY.has(lower) || isContextualLinkLabel(name)))))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
 
     const wordCount = name.split(' ').length
@@ -527,11 +608,7 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
         return flag('ambiguous-in-context', 'gpu-a11y/verbose-button', 'Button accessible name contains full section copy instead of a concise action label')
     }
 
-    // Flag repeated short labels on links pointing to distinct URLs, or on uncontextualized buttons.
-    if (sample.role === 'link' && sample.context.urlHint && ((sample.context.duplicateCount >= 3 && wordCount <= 3) || (sample.context.duplicateCount >= 2 && wordCount === 1)))
-      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
-
-    // Flag unambiguous destination contradictions on short links (e.g. href="/privacy-policy" labeled "Terms of Service").
+    // Flag unambiguous destination contradictions on short links before duplicate checks (e.g. href="/privacy-policy" labeled "Terms of Service").
     if (sample.role === 'link' && sample.context.urlHint && wordCount <= 5 && !HREF_REDIRECT_OR_SHARE_RE.test(sample.context.urlHint)) {
       const siteTextSlot = inferSiteTextSlot(lower)
       const siteHrefSlot = siteTextSlot ? inferSiteHrefSlot(sample.context.urlHint) : undefined
@@ -543,6 +620,10 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
       if (socialTextSlot && socialHrefSlot && socialTextSlot !== socialHrefSlot)
         return flag('ambiguous-in-context', 'gpu-a11y/link-href-contradiction', `Link text (${socialTextSlot}) contradicts destination host (${socialHrefSlot})`)
     }
+
+    // Flag repeated short labels on links pointing to distinct URLs without scoped purpose context.
+    if (isRepeatedShortLink(sample) && !hasLinkPurpose)
+      return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Short link label repeats across distinct destinations')
 
     if (sample.role === 'button' && sample.context.duplicateCount >= 3 && wordCount <= 2 && !sample.context.enclosingText && !sample.context.tableHeaders && !adj)
       return flag('ambiguous-in-context', 'gpu-a11y/duplicate-interactive', 'Repeated short button label lacks surrounding row or card context')

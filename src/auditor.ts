@@ -5,6 +5,7 @@ import type {
   AuditOutcome,
   ElementAuditEntry,
   ExtractedAuditBatch,
+  NormalizedAccNameInput,
   PageAuditReport,
   SemanticModel,
   V4HeadName,
@@ -14,13 +15,28 @@ import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
-import { auditRules, normalizeAccNameInput, SOFT_ARBITER_RULES } from './rules.ts'
+import { auditRules, hasLinkPurposeEvidence, normalizeAccNameInput, SOFT_ARBITER_RULES } from './rules.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+export function applyLinkPurposeEvidence(input: NormalizedAccNameInput, outcome: AuditOutcome): AuditOutcome {
+  if (outcome._tag !== 'Flag' || outcome.source !== 'model' || outcome.defect !== 'ambiguous-in-context')
+    return outcome
+  if (hasLinkPurposeEvidence(input)) {
+    return {
+      _tag: 'Pass',
+      status: 'pass',
+      defect: 'ok',
+      confidence: 0.85,
+      reason: 'The associated text explains the purpose of the link',
+    }
+  }
+  return outcome
 }
 
 /** Audit a single accessible name using deterministic rules, the int8 model, or both (hybrid). */
@@ -90,7 +106,7 @@ export function auditWithModel(
     }
   }
 
-  return outcome
+  return mode === 'hybrid' ? applyLinkPurposeEvidence(sample, outcome) : outcome
 }
 
 /** Summarize audited entries into a structured report. */
@@ -290,8 +306,10 @@ export async function auditBatchAsync(
       failThreshold: options?.failThreshold,
       reviewThreshold: options?.reviewThreshold,
     })
-    for (let j = 0; j < pendingIndices.length; j++)
-      outcomes[pendingIndices[j]] = preds[j].outcome
+    for (let j = 0; j < pendingIndices.length; j++) {
+      const outcome = preds[j].outcome
+      outcomes[pendingIndices[j]] = mode === 'hybrid' ? applyLinkPurposeEvidence(pendingInputs[j], outcome) : outcome
+    }
   }
 
   const entries: ElementAuditEntry[] = normalized.map((input, i) => ({

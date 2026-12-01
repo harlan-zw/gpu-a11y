@@ -1,8 +1,113 @@
 import { describe, expect, it } from 'vitest'
 import { createAxeSpec } from '../../src/axe.ts'
-import { auditHtml, loadDefaultModelSync } from '../../src/index.ts'
+import { auditAccName, auditHtml, extractAllFromHtml, loadDefaultModelSync } from '../../src/index.ts'
 
 describe('auditHtml & axe adapter', () => {
+  it('keeps descriptive link labels with filenames clear while still flagging raw filenames and image filenames', () => {
+    const report = auditHtml(`
+      <a id="descriptive" href="/files/report.pdf">Download annual report.pdf</a>
+      <a id="raw-link" href="/files/report.pdf">report-2026.pdf</a>
+      <a id="download-attr" href="/files/report.pdf" download>report-2026.pdf</a>
+      <img id="raw-img" src="/hero.png" alt="Banner hero.png">
+    `, { mode: 'rules' })
+    const outcome = (selector: string) => report.entries.find(e => e.input.selector === selector)?.outcome
+    expect(outcome('a#descriptive')?.status).toBe('pass')
+    expect(outcome('a#raw-link')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/filename' })
+    expect(outcome('a#download-attr')?.status).toBe('pass')
+    expect(outcome('img#raw-img')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/filename' })
+  })
+
+  it('ignores SVG and template title elements when extracting document pageTitle', () => {
+    const batch = extractAllFromHtml(`
+      <html>
+        <body>
+          <svg><title>Logo icon</title></svg>
+          <template><title>Template title</title></template>
+          <a href="/about">About us</a>
+        </body>
+      </html>
+    `)
+    expect(batch.pageTitle).toBeUndefined()
+
+    const withHead = extractAllFromHtml(`
+      <html>
+        <head><title>Pricing plans</title></head>
+        <body><svg><title>Checkmark</title></svg></body>
+      </html>
+    `)
+    expect(withHead.pageTitle).toBe('Pricing plans')
+  })
+
+  it('parses oversized HTML tags (>16 KB attributes) linearly without corrupting following DOM', () => {
+    const bigPayload = 'x'.repeat(20_000)
+    const html = `
+      <div data-state="${bigPayload}">
+        <a id="ok" href="/docs/guide">Read documentation</a>
+        <a id="bad" href="/other">Click here</a>
+      </div>
+    `
+    const report = auditHtml(html, { mode: 'rules' })
+    const ok = report.entries.find(e => e.input.selector === 'a#ok')
+    const bad = report.entries.find(e => e.input.selector === 'a#bad')
+    expect(ok?.outcome.status).toBe('pass')
+    expect(bad?.outcome).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/generic-interactive' })
+  })
+
+  it('resolves generic and repeated links from scoped cards, same-destination peers, and enclosing passages', () => {
+    const report = auditHtml(`
+      <article>
+        <h2>Solar demonstration</h2>
+        <a id="card-heading" href="/projects/solar-demo">Read more</a>
+      </article>
+      <article>
+        <a href="/projects/wind-demo">Wind demonstration</a>
+        <a id="same-dest" href="/projects/wind-demo">Read more</a>
+      </article>
+      <p>Review our <a id="passage-link" href="/privacy-policy">privacy policy here</a>.</p>
+      <p>For the winter bus timetable, <a id="opaque-passage" href="/r/25">click here</a>.</p>
+      <article><a id="unexplained-1" href="/records/1">Read more</a></article>
+      <article><a id="unexplained-2" href="/records/2">Read more</a></article>
+    `)
+    const outcome = (selector: string) => report.entries.find(e => e.input.selector === selector)?.outcome
+    expect(outcome('a#card-heading')?.status).toBe('pass')
+    expect(outcome('a#same-dest')?.status).toBe('pass')
+    expect(outcome('a#passage-link')?.status).toBe('pass')
+    expect(outcome('a#opaque-passage')?.status).toBe('pass')
+    expect(outcome('a#unexplained-1')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/generic-interactive' })
+    expect(outcome('a#unexplained-2')).toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/generic-interactive' })
+  })
+
+  it('keeps link-href contradictions ahead of duplicate checks and preserves auditHtml/auditAccName parity', () => {
+    const report = auditHtml(`
+      <a id="terms" href="/terms-of-service">Privacy</a>
+      <a id="privacy" href="/privacy-policy">Privacy</a>
+      <a id="dup1" href="/records/1">View report</a>
+      <a id="dup2" href="/records/2">View report</a>
+      <a id="dup3" href="/records/3">View report</a>
+    `, { mode: 'rules' })
+    expect(report.entries.find(e => e.input.selector === 'a#terms')?.outcome).toMatchObject({
+      status: 'fail',
+      ruleId: 'gpu-a11y/link-href-contradiction',
+    })
+    expect(report.entries.find(e => e.input.selector === 'a#dup1')?.outcome).toMatchObject({
+      status: 'fail',
+      ruleId: 'gpu-a11y/duplicate-interactive',
+    })
+    expect(auditAccName({ role: 'link', accName: 'View report', context: { urlHint: '/records/1', duplicateCount: 3 } }, { mode: 'rules' }))
+      .toMatchObject({ status: 'fail', ruleId: 'gpu-a11y/duplicate-interactive' })
+  })
+
+  it('keeps unscoped generic action links from borrowing purpose outside semantic cards', () => {
+    const report = auditHtml(`
+      <div><a href="/boats">River boats</a><a id="unscoped" href="/boats">View</a></div>
+      <div><a href="/lakes">Inland lakes</a><a href="/lakes">View</a></div>
+      <article><a href="/parks">National parks</a><a id="scoped" href="/parks">View</a></article>
+    `, { mode: 'rules' })
+    const status = (selector: string) => report.entries.find(e => e.input.selector === selector)?.outcome.status
+    expect(status('a#unscoped')).toBe('fail')
+    expect(status('a#scoped')).toBe('pass')
+  })
+
   it('catches semantic defects in HTML while keeping valid brand links and decorative images clean', () => {
     const html = `
       <header>

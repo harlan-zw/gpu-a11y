@@ -235,6 +235,27 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
     expect(link?.context.lang).toBe('en')
   })
 
+  it('attaches scoped linkPurpose evidence from Chrome CDP AXTree cards and paragraphs', () => {
+    const nodes: CdpAxNode[] = [
+      { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2', '5'] },
+      { nodeId: '2', parentId: '1', role: { value: 'article' }, childIds: ['3', '4'] },
+      { nodeId: '3', parentId: '2', role: { value: 'heading' }, name: { value: 'Solar demonstration' } },
+      { nodeId: '4', parentId: '2', role: { value: 'link' }, name: { value: 'Read more' }, backendDOMNodeId: 4 },
+      { nodeId: '5', parentId: '1', role: { value: 'paragraph' }, childIds: ['6', '7'] },
+      { nodeId: '6', parentId: '5', role: { value: 'StaticText' }, name: { value: 'Review our privacy policy ' } },
+      { nodeId: '7', parentId: '5', role: { value: 'link' }, name: { value: 'here' }, backendDOMNodeId: 7 },
+    ]
+    const domAttrs = new Map([
+      [4, { tag: 'a', href: '/projects/solar-demo', selector: 'a#solar' }],
+      [7, { tag: 'a', href: '/privacy-policy', selector: 'a#privacy' }],
+    ])
+    const batch = extractFromAxTreeNodes(nodes, domAttrs, 'https://example.com/')
+    const solar = batch.accNames.find(n => n.selector === 'a#solar')
+    const privacy = batch.accNames.find(n => n.selector === 'a#privacy')
+    expect(solar?.context.linkPurpose).toEqual({ kind: 'heading', text: 'Solar demonstration' })
+    expect(privacy?.context.linkPurpose).toMatchObject({ kind: 'paragraph' })
+  })
+
   it('cascades unresolved accname items to Tier-2 deep scorer while keeping solved lite specialists fast', async () => {
     const seenPrompts: string[] = []
     const deep = await createDeepAuditor({
