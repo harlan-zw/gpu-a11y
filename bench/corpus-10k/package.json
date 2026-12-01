@@ -1,0 +1,11 @@
+{
+  "name": "@gpu-a11y/corpus-10k",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "parse5": "catalog:",
+    "robots-parser": "catalog:",
+    "tldts": "catalog:",
+    "undici": "catalog:"
+  }
+}
