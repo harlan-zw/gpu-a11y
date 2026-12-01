@@ -90,19 +90,24 @@ export function auditWithModel(
     }
   }
 
-  // Do not treat an extended multi-paragraph description/table (>= 400 chars and >= 2.5x alt length) as caption redundancy.
+  // Do not treat an extended description or address/copyright block beside a short brand logo as caption redundancy.
   if (
     sample.role === 'img'
     && outcome._tag === 'Flag'
     && outcome.defect === 'redundant-with-context'
-    && sample.context.adjacentVisibleTextNoSelf.length >= Math.max(400, sample.accName.length * 2.5)
   ) {
-    return {
-      _tag: 'Pass',
-      status: 'pass',
-      defect: 'ok',
-      confidence: 0.85,
-      reason: 'Adjacent text is an extended description rather than a duplicate caption',
+    const isShortLogo = sample.accName.split(' ').length <= 3
+    const minExtendedLen = isShortLogo
+      ? Math.max(120, sample.accName.length * 4)
+      : Math.max(400, sample.accName.length * 2.5)
+    if (sample.context.adjacentVisibleTextNoSelf.length >= minExtendedLen) {
+      return {
+        _tag: 'Pass',
+        status: 'pass',
+        defect: 'ok',
+        confidence: 0.85,
+        reason: 'Adjacent text is an extended description rather than a duplicate caption',
+      }
     }
   }
 

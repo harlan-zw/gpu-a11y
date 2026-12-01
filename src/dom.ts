@@ -165,10 +165,32 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
   }
 
   const targetSets = new Map<string, Set<string>>()
+  const buttonScopes = new Map<NormalizedAccNameInput, DomElementLike | null>()
+  const scopeIds = new Map<DomElementLike, number>()
+  let nextScopeId = 1
+
+  const getButtonScopeKey = (el: DomElementLike | null | undefined): string => {
+    const scopeEl = el?.closest?.('dialog, [role="dialog"], [role="alertdialog"], [aria-modal], form, header, footer, nav') ?? null
+    if (!scopeEl)
+      return 'root'
+    let id = scopeIds.get(scopeEl)
+    if (!id) {
+      id = nextScopeId++
+      scopeIds.set(scopeEl, id)
+    }
+    return `scope:${id}`
+  }
+
+  for (const { node, input } of linkPurposeEntries) {
+    if (input.role === 'button')
+      buttonScopes.set(input, node)
+  }
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     if (item.role === 'link' || item.role === 'button') {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopeKey = item.role === 'button' ? `:${getButtonScopeKey(buttonScopes.get(item))}` : ''
+      const key = `${item.role}${scopeKey}:${normalizeText(item.accName).toLowerCase()}`
       let targets = targetSets.get(key)
       if (!targets) {
         targets = new Set<string>()
@@ -180,7 +202,8 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
 
   for (const item of items) {
     if (item.role === 'link' || item.role === 'button') {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopeKey = item.role === 'button' ? `:${getButtonScopeKey(buttonScopes.get(item))}` : ''
+      const key = `${item.role}${scopeKey}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }
   }

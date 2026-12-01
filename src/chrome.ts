@@ -383,6 +383,23 @@ function hasAriaDescriptionSource(node: CdpAxNode): boolean {
   return hasExplicitAriaDescriptionSource(node)
 }
 
+const AX_LIVE_INTERACTIVE_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'menuitem', 'tab'])
+const AX_BUTTON_DUP_SCOPE_ROLES = new Set(['dialog', 'alertdialog', 'form', 'banner', 'contentinfo', 'navigation'])
+
+function findAxButtonDuplicateScope(node: CdpAxNode, byId: ReadonlyMap<string, CdpAxNode>): string {
+  let curId = node.parentId
+  while (curId) {
+    const cur = byId.get(curId)
+    if (!cur)
+      break
+    const role = (cur.role?.value ?? '').toLowerCase()
+    if (AX_BUTTON_DUP_SCOPE_ROLES.has(role))
+      return cur.nodeId
+    curId = cur.parentId
+  }
+  return 'root'
+}
+
 const AX_HIDDEN_REASONS = new Set(['ariaHiddenElement', 'ariaHiddenSubtree', 'inertElement', 'inertSubtree', 'notRendered', 'notVisible'])
 const AX_PASSAGE_CONTROLS = new Set(['link', 'button', 'togglebutton', 'popupbutton', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'spinbutton', 'switch', 'tab'])
 // Chrome can expose a standalone block as generic, so only cross known inline roles.
@@ -499,7 +516,7 @@ export function extractFromAxTreeNodes(
       const headingBody = mappedRole === 'heading' ? findAxHeadingSectionBody(node, byId) : ''
       const adjacent = headingBody || (container ? collectAxText(container.nodeId, byId, node.nodeId) : '')
       const fieldsetLegend = mappedRole === 'input' ? findAxGroupLegend(node, byId) : undefined
-      const rawEnclosing = container ? collectAxText(container.nodeId, byId) : undefined
+      const rawEnclosing = container && adjacent ? collectAxText(container.nodeId, byId) : undefined
       const enclosingText = fieldsetLegend
         ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
         : rawEnclosing
@@ -551,11 +568,14 @@ export function extractFromAxTreeNodes(
       })
     }
 
-    // 3. Head 2 (`aria-description`): ARIA descriptions only (skip HTML `title` tooltips like Wikipedia/W3C links).
+    // 3. Head 2 (`aria-description`): form controls or explicit error/invalid controls only (skip tooltips and non-form button context labels).
     const description = normalizeText(String(node.description?.value ?? ''))
-    const isAriaDescEligible = attrs
-      ? Boolean(attrs.hasAriaDescAttr) || hasExplicitAriaDescriptionSource(node)
-      : (mappedRole === 'input' || ((rawRole === 'button' || rawRole === 'link') && hasAriaDescriptionSource(node)))
+    const isInvalidControl = (getAxProp(node, 'invalid') ?? '').toLowerCase() === 'true'
+    const isAriaDescEligible = (mappedRole === 'input' || isInvalidControl) && (
+      attrs
+        ? Boolean(attrs.hasAriaDescAttr) || hasExplicitAriaDescriptionSource(node)
+        : (mappedRole === 'input' || hasAriaDescriptionSource(node))
+    )
     if (description && accName && isAriaDescEligible) {
       ariaDescriptions.push({
         description,
@@ -563,7 +583,7 @@ export function extractFromAxTreeNodes(
         selector,
       })
     }
-    else if (!description && mappedRole === 'input' && accName && (getAxProp(node, 'invalid') ?? '').toLowerCase() === 'true') {
+    else if (!description && mappedRole === 'input' && accName && isInvalidControl) {
       const parent = node.parentId ? byId.get(node.parentId) : undefined
       const sibIds = parent?.childIds ?? []
       const idx = sibIds.indexOf(node.nodeId)
@@ -589,10 +609,10 @@ export function extractFromAxTreeNodes(
       }
     }
 
-    // 4. Head 3 (`aria-live`)
+    // 4. Head 3 (`aria-live`): skip static interactive controls (e.g. submit buttons with aria-live).
     const liveProp = (getAxProp(node, 'live') ?? '').toLowerCase()
     const isLiveRole = rawRole === 'alert' || rawRole === 'status'
-    if (liveProp === 'polite' || liveProp === 'assertive' || isLiveRole) {
+    if ((liveProp === 'polite' || liveProp === 'assertive' || isLiveRole) && !AX_LIVE_INTERACTIVE_ROLES.has(rawRole)) {
       const text = accName || collectAxText(node.nodeId, byId)
       if (text) {
         const politeness: 'polite' | 'assertive' = liveProp === 'assertive' || (liveProp !== 'polite' && rawRole === 'alert')
@@ -608,11 +628,17 @@ export function extractFromAxTreeNodes(
     }
   }
 
-  // Compute page-wide duplicateCount across distinct destinations for interactive links, buttons, and ungrouped inputs.
+  // Compute duplicateCount across distinct destinations for interactive links, scoped buttons, and ungrouped inputs.
   const targetSets = new Map<string, Set<string>>()
+  const axButtonScopes = new Map<NormalizedAccNameInput, string>()
+  for (const { node, input } of linkPurposeEntries) {
+    if (input.role === 'button')
+      axButtonScopes.set(input, findAxButtonDuplicateScope(node, byId))
+  }
   for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopePart = item.role === 'button' ? `:${axButtonScopes.get(item) ?? 'root'}` : ''
+      const key = `${item.role}${scopePart}:${normalizeText(item.accName).toLowerCase()}`
       let set = targetSets.get(key)
       if (!set) {
         set = new Set<string>()
@@ -626,7 +652,8 @@ export function extractFromAxTreeNodes(
   }
   for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopePart = item.role === 'button' ? `:${axButtonScopes.get(item) ?? 'root'}` : ''
+      const key = `${item.role}${scopePart}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }
   }

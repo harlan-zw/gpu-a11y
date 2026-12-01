@@ -1,6 +1,7 @@
 import type { AccNameInput, AuditOutcome, DefectClass, NormalizedAccNameInput } from './types.ts'
 
 const WS_RE = /\s+/g
+const INVISIBLE_FORMAT_RE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g
 const FILE_EXT_RE = /\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)\b/i
 const FILE_NAME_RE = /^[^\s<>]+\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)(?:[?#]\S*)?$/i
 const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capture|pxl|mvimg)[_\-\s]?\d{2,}/i
@@ -414,7 +415,7 @@ export function hasLinkPurposeEvidence(sample: NormalizedAccNameInput): boolean 
 }
 
 export function normalizeText(input: string): string {
-  return input.normalize('NFKC').replace(WS_RE, ' ').trim()
+  return input.normalize('NFKC').replace(INVISIBLE_FORMAT_RE, '').replace(WS_RE, ' ').trim()
 }
 
 export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInput {
