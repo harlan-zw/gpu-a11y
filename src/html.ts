@@ -37,7 +37,7 @@ const VOID_TAGS = new Set([
 ])
 
 const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
-const ENTITY_RE = /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi
+const ENTITY_RE = /&(?:amp|lt|gt|quot|apos|nbsp|#(\d+)|#x([0-9a-f]+));/gi
 const WS_SPLIT_RE = /\s+/
 const HEADING_TAG_RE = /^h[1-6]$/
 const TAG_OPEN_RE = /[a-z]/iy
@@ -45,6 +45,9 @@ const TAG_NAME_RE = /^([a-z][a-z0-9:-]*)/i
 const TAG_SCAN_LIMIT = 16_384
 const NON_CONTENT_TAGS = new Set(['script', 'style', 'noscript', 'template'])
 const PROSE_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'code', 'pre', 'svg', 'kbd', 'samp'])
+const LIVE_INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'select', 'textarea'])
+const BUTTON_DUP_SCOPE_TAGS = new Set(['dialog', 'form', 'header', 'footer', 'nav'])
+const BUTTON_DUP_SCOPE_ROLES = new Set(['dialog', 'alertdialog', 'form', 'banner', 'contentinfo', 'navigation'])
 const INLINE_ERROR_HINT_RE = /(?:^|[-_\s])(?:error|invalid|err[-_]?msg|field[-_]?error|form[-_]?error|validation[-_]?error|helper[-_]?error)(?:$|[-_\s])/i
 
 const HTML_ENTITIES: Record<string, string> = {
@@ -52,13 +55,22 @@ const HTML_ENTITIES: Record<string, string> = {
   '&lt;': '<',
   '&gt;': '>',
   '&quot;': '"',
-  '&#39;': '\'',
   '&apos;': '\'',
   '&nbsp;': ' ',
 }
 
 function decodeEntities(text: string): string {
-  return text.replace(ENTITY_RE, m => HTML_ENTITIES[m.toLowerCase()] ?? m)
+  return text.replace(ENTITY_RE, (m, dec?: string, hex?: string) => {
+    if (dec) {
+      const code = Number.parseInt(dec, 10)
+      return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : m
+    }
+    if (hex) {
+      const code = Number.parseInt(hex, 16)
+      return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : m
+    }
+    return HTML_ENTITIES[m.toLowerCase()] ?? m
+  })
 }
 
 function parseAttributes(raw: string): Record<string, string> {
@@ -243,13 +255,15 @@ function isHiddenNode(node: HtmlNode): boolean {
 
 const SR_ONLY_CLASS_RE = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i
 
-function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false): string {
+function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false, skipChildButtons = false): string {
   const parts: string[] = []
   let len = 0
   function visit(cur: HtmlNode): void {
     if (len >= maxChars || cur === exclude)
       return
     if ('hidden' in cur.attrs || cur.attrs['aria-hidden'] === 'true' || cur.tag === 'svg')
+      return
+    if (skipChildButtons && cur !== node && (cur.tag === 'button' || (cur.attrs.role ?? '').toLowerCase() === 'button'))
       return
     if (skipNonSpoken && (cur.tag === 'kbd' || (cur.attrs.class && SR_ONLY_CLASS_RE.test(cur.attrs.class))))
       return
@@ -282,14 +296,51 @@ function hasInteractiveAncestor(node: HtmlNode): boolean {
   return false
 }
 
+function findButtonDuplicateScope(node: HtmlNode): HtmlNode | undefined {
+  let cur = node.parent
+  while (cur && cur.tag !== '#root') {
+    const role = (cur.attrs.role ?? '').toLowerCase()
+    if (BUTTON_DUP_SCOPE_TAGS.has(cur.tag) || BUTTON_DUP_SCOPE_ROLES.has(role) || 'aria-modal' in cur.attrs)
+      return cur
+    cur = cur.parent
+  }
+  return undefined
+}
+
 function findContextContainer(node: HtmlNode): HtmlNode | undefined {
   let cur = node.parent
   while (cur && cur.tag !== '#root') {
-    if (cur.tag === 'figure' || cur.tag === 'a' || cur.tag === 'button' || cur.tag === 'li' || cur.tag === 'article' || cur.tag === 'div' || cur.tag === 'p' || cur.tag === 'section')
+    if (cur.tag === 'figure' || cur.tag === 'a' || cur.tag === 'button' || cur.tag === 'li' || cur.tag === 'article' || cur.tag === 'div' || cur.tag === 'p' || cur.tag === 'section' || cur.tag === 'dialog' || cur.tag === 'form')
       return cur
     cur = cur.parent
   }
   return node.parent
+}
+
+function findAdjacentTextWithWrapperClimb(node: HtmlNode, container: HtmlNode | undefined, role: ElementRole): { container: HtmlNode | undefined, adjacent: string } {
+  if (!container)
+    return { container: undefined, adjacent: '' }
+  if (container.tag === 'figure') {
+    const caption = container.children.find(
+      (c): c is HtmlNode => typeof c !== 'string' && c.tag === 'figcaption',
+    )
+    return { container, adjacent: caption ? collectVisibleText(caption) : collectVisibleText(container, node) }
+  }
+  let cur: HtmlNode | undefined = container
+  let adjacent = collectVisibleText(cur, node)
+  // Climb past empty styling wrappers around buttons/links (e.g. `<div class="modal"><div class="btn-wrap"><button>Close</button></div></div>`).
+  if (!adjacent && (role === 'button' || role === 'link')) {
+    for (let depth = 0; depth < 3 && cur?.parent && cur.parent.tag !== '#root' && cur.parent.tag !== 'body' && cur.parent.tag !== 'html' && cur.parent.tag !== 'main'; depth++) {
+      cur = cur.parent
+      const text = collectVisibleText(cur, node, 601)
+      if (text) {
+        if (text.length <= 600)
+          adjacent = text
+        break
+      }
+    }
+  }
+  return { container: cur, adjacent }
 }
 
 function buildSelector(node: HtmlNode): string {
@@ -681,25 +732,19 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
         }
 
         if (role && accName) {
-          const container = findContextContainer(node)
+          let container = findContextContainer(node)
           let adjacent = ''
           if (role === 'heading') {
             adjacent = findHeadingSectionBody(node)
           }
           if (!adjacent && container) {
-            if (container.tag === 'figure') {
-              const caption = container.children.find(
-                (c): c is HtmlNode => typeof c !== 'string' && c.tag === 'figcaption',
-              )
-              adjacent = caption ? collectVisibleText(caption) : collectVisibleText(container, node)
-            }
-            else {
-              adjacent = collectVisibleText(container, node)
-            }
+            const resolved = findAdjacentTextWithWrapperClimb(node, container, role)
+            container = resolved.container
+            adjacent = resolved.adjacent
           }
 
           const fieldsetLegend = role === 'input' ? findFieldsetLegend(node) : undefined
-          const rawEnclosing = container ? collectVisibleText(container) : undefined
+          const rawEnclosing = container && adjacent ? collectVisibleText(container) : undefined
           const enclosingText = fieldsetLegend
             ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
             : rawEnclosing
@@ -745,9 +790,13 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           }
         }
 
-        // Head 2 (`aria-description`): aria-describedby / aria-errormessage resolved against id targets,
+        // Head 2 (`aria-description`): aria-describedby / aria-errormessage on form controls (or explicit error/invalid controls),
         // plus WCAG 3.3.1/3.3.3 adjacent inline error text on `[aria-invalid="true"]` form controls.
-        const descIdsRaw = [node.attrs['aria-describedby'] ?? '', node.attrs['aria-errormessage'] ?? ''].join(' ').trim()
+        const hasErrorAttr = Boolean(node.attrs['aria-errormessage']) || (node.attrs['aria-invalid'] ?? '').toLowerCase() === 'true'
+        const isFormDescTarget = role === 'input' || hasErrorAttr
+        const descIdsRaw = isFormDescTarget
+          ? [node.attrs['aria-describedby'] ?? '', node.attrs['aria-errormessage'] ?? ''].join(' ').trim()
+          : ''
         let emittedDescription = false
         if (descIdsRaw) {
           const resolvedDesc = normalizeText(
@@ -781,11 +830,11 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
           }
         }
 
-        // Head 3 (`aria-live`): explicit aria-live, role="alert", or role="status" with visible text.
+        // Head 3 (`aria-live`): explicit aria-live, role="alert", or role="status" on live containers (skip static interactive controls and child dismiss buttons).
         const liveAttr = (node.attrs['aria-live'] ?? '').toLowerCase()
         const isLiveRole = roleAttr === 'alert' || roleAttr === 'status'
-        if (liveAttr === 'polite' || liveAttr === 'assertive' || isLiveRole) {
-          const text = collectVisibleText(node)
+        if ((liveAttr === 'polite' || liveAttr === 'assertive' || isLiveRole) && !LIVE_INTERACTIVE_TAGS.has(node.tag)) {
+          const text = collectVisibleText(node, undefined, 600, false, true)
           if (text) {
             const politeness: 'polite' | 'assertive' = liveAttr === 'assertive' || (liveAttr !== 'polite' && roleAttr === 'alert')
               ? 'assertive'
@@ -810,11 +859,34 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
 
   walk(root)
 
-  // Compute duplicateCount across distinct targets for interactive links, buttons, and ungrouped form inputs.
+  // Compute duplicateCount across distinct targets for interactive links, scoped buttons, and ungrouped form inputs.
   const targetSets = new Map<string, Set<string>>()
+  const buttonScopeIds = new Map<HtmlNode, number>()
+  const buttonNodeByInput = new Map<NormalizedAccNameInput, HtmlNode>()
+  let nextButtonScopeId = 1
+
+  for (const { node, input } of linkPurposeEntries) {
+    if (input.role === 'button')
+      buttonNodeByInput.set(input, node)
+  }
+
+  const getButtonScopeKey = (item: NormalizedAccNameInput): string => {
+    const node = buttonNodeByInput.get(item)
+    const scope = node ? findButtonDuplicateScope(node) : undefined
+    if (!scope)
+      return 'root'
+    let id = buttonScopeIds.get(scope)
+    if (!id) {
+      id = nextButtonScopeId++
+      buttonScopeIds.set(scope, id)
+    }
+    return `scope:${id}`
+  }
+
   for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopePart = item.role === 'button' ? `:${getButtonScopeKey(item)}` : ''
+      const key = `${item.role}${scopePart}:${normalizeText(item.accName).toLowerCase()}`
       let targets = targetSets.get(key)
       if (!targets) {
         targets = new Set<string>()
@@ -826,7 +898,8 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
 
   for (const item of accNames) {
     if (item.role === 'link' || item.role === 'button' || (item.role === 'input' && !item.context.fieldsetLegend && !item.context.tableHeaders)) {
-      const key = `${item.role}:${normalizeText(item.accName).toLowerCase()}`
+      const scopePart = item.role === 'button' ? `:${getButtonScopeKey(item)}` : ''
+      const key = `${item.role}${scopePart}:${normalizeText(item.accName).toLowerCase()}`
       item.context.duplicateCount = targetSets.get(key)?.size ?? 1
     }
   }

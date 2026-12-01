@@ -108,6 +108,49 @@ describe('auditHtml & axe adapter', () => {
     expect(status('a#scoped')).toBe('pass')
   })
 
+  it('strips zero-width characters in live regions, decodes numeric entities, and ignores non-status interactive live elements', () => {
+    const html = `
+      <span aria-live="polite">\u200C</span>
+      <button type="submit" aria-live="assertive">Submit</button>
+      <div role="alert"><button>close</button></div>
+      <div role="alert">Something went wrong. Please try again later.</div>
+      <a id="entity-link" href="/bio">Oprah&#x27;s Guide &#039;26</a>
+      <span id="country-lbl">Country/region</span>
+      <button aria-describedby="country-lbl">Australia | AUD $</button>
+    `
+    const batch = extractAllFromHtml(html)
+    expect(batch.accNames.find(a => a.selector === 'a#entity-link')?.accName).toBe('Oprah\'s Guide \'26')
+    expect(batch.ariaDescriptions).toEqual([])
+    expect(batch.ariaLives).toHaveLength(1)
+    expect(batch.ariaLives[0]?.text).toBe('Something went wrong. Please try again later.')
+
+    const report = auditHtml(html)
+    expect(report.findings.filter(f => f.head === 'aria-live' || f.head === 'aria-description')).toEqual([])
+  })
+
+  it('scopes repeated button counts by dialog/form boundaries and climbs empty wrapper divs for button context', () => {
+    const html = `
+      <dialog><h2>Shipping info</h2><div class="btn-wrap"><button id="c1">Close</button></div></dialog>
+      <dialog><h2>Sizing chart</h2><div class="btn-wrap"><button id="c2">Close</button></div></dialog>
+      <dialog><h2>Returns policy</h2><div class="btn-wrap"><button id="c3">Close</button></div></dialog>
+      <main>
+        <div class="row"><button id="dup1">Edit</button></div>
+        <div class="row"><button id="dup2">Edit</button></div>
+        <div class="row"><button id="dup3">Edit</button></div>
+      </main>
+    `
+    const batch = extractAllFromHtml(html)
+    const c1 = batch.accNames.find(a => a.selector === 'button#c1')
+    const dup1 = batch.accNames.find(a => a.selector === 'button#dup1')
+    expect(c1?.context.duplicateCount).toBe(1)
+    expect(c1?.context.adjacentVisibleTextNoSelf).toContain('Shipping info')
+    expect(dup1?.context.duplicateCount).toBe(3)
+
+    const report = auditHtml(html)
+    expect(report.entries.find(e => e.input.selector === 'button#c1')?.outcome.status).toBe('pass')
+    expect(report.entries.find(e => e.input.selector === 'button#dup1')?.outcome.status).toBe('fail')
+  })
+
   it('catches semantic defects in HTML while keeping valid brand links and decorative images clean', () => {
     const html = `
       <header>
