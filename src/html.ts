@@ -1,3 +1,4 @@
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type {
   AriaDescriptionInput,
   AriaLabelInput,
@@ -6,6 +7,8 @@ import type {
   ExtractedAuditBatch,
   NormalizedAccNameInput,
 } from './types.ts'
+import { elementPassageKind } from './link-passage.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
 
 interface HtmlNode {
@@ -37,7 +40,9 @@ const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
 const ENTITY_RE = /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi
 const WS_SPLIT_RE = /\s+/
 const HEADING_TAG_RE = /^h[1-6]$/
+const TAG_OPEN_RE = /[a-z]/iy
 const TAG_NAME_RE = /^([a-z][a-z0-9:-]*)/i
+const TAG_SCAN_LIMIT = 16_384
 const NON_CONTENT_TAGS = new Set(['script', 'style', 'noscript', 'template'])
 const PROSE_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'code', 'pre', 'svg', 'kbd', 'samp'])
 const INLINE_ERROR_HINT_RE = /(?:^|[-_\s])(?:error|invalid|err[-_]?msg|field[-_]?error|form[-_]?error|validation[-_]?error|helper[-_]?error)(?:$|[-_\s])/i
@@ -77,7 +82,7 @@ function countNewlines(str: string, start: number, end: number): number {
 }
 
 function findTagEnd(html: string, start: number): number {
-  const limit = Math.min(html.length, start + 16_384)
+  const limit = Math.min(html.length, start + TAG_SCAN_LIMIT)
   let quote = 0
   for (let i = start; i < limit; i++) {
     const c = html.charCodeAt(i)
@@ -95,6 +100,33 @@ function findTagEnd(html: string, start: number): number {
   return -1
 }
 
+function findLongTagEnd(html: string, start: number): number {
+  let state: 'name' | 'before-value' | 'unquoted-value' | 34 | 39 = 'name'
+  for (let i = start; i < html.length; i++) {
+    const c = html.charCodeAt(i)
+    if (typeof state === 'number') {
+      if (c === state)
+        state = 'name'
+      continue
+    }
+    if (c === 62)
+      return i
+    if (c === 32 || (c >= 9 && c <= 13 && c !== 11)) {
+      if (state === 'unquoted-value')
+        state = 'name'
+      continue
+    }
+    // An apostrophe in a malformed unquoted value cannot start a quoted value.
+    if (state === 'before-value') {
+      state = c === 34 || c === 39 ? c : 'unquoted-value'
+    }
+    else if (state === 'name' && c === 61) {
+      state = 'before-value'
+    }
+  }
+  return -1
+}
+
 function parseHtml(html: string): HtmlNode {
   const cleaned = html
   const lowerHtml = html.toLowerCase()
@@ -102,6 +134,7 @@ function parseHtml(html: string): HtmlNode {
   const stack: HtmlNode[] = [root]
   let line = 1
   let pos = 0
+  let checkedTagThrough = 0
   const len = cleaned.length
 
   while (pos < len) {
@@ -128,9 +161,18 @@ function parseHtml(html: string): HtmlNode {
       continue
     }
 
-    const gt = findTagEnd(cleaned, pos + 1)
+    let gt = findTagEnd(cleaned, pos + 1)
+    if (gt === -1 && pos >= checkedTagThrough) {
+      TAG_OPEN_RE.lastIndex = pos + 1
+      if (TAG_OPEN_RE.test(cleaned)) {
+        const end = findLongTagEnd(cleaned, pos + 1)
+        // Inspect each span once. Recovery on malformed input must not rescan its suffix.
+        checkedTagThrough = end < 0 ? len : end + 1
+        if (end >= pos + 1 + TAG_SCAN_LIMIT)
+          gt = end
+      }
+    }
     if (gt === -1) {
-      // Unclosed malformed `<` — treat single char as text and advance linearly (prevents ReDoS).
       stack.at(-1)!.children.push('<')
       pos++
       continue
@@ -438,6 +480,8 @@ function findPageTitle(root: HtmlNode): string | undefined {
   const stack: HtmlNode[] = [root]
   while (stack.length > 0) {
     const cur = stack.shift()!
+    if (cur.tag === 'svg' || NON_CONTENT_TAGS.has(cur.tag))
+      continue
     if (cur.tag === 'title')
       return normalizeText(collectVisibleText(cur))
     for (const child of cur.children) {
@@ -560,6 +604,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
   indexNodes(root)
 
   const accNames: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<HtmlNode>[] = []
   const ariaLabels: AriaLabelInput[] = []
   const ariaDescriptions: AriaDescriptionInput[] = []
   const ariaLives: AriaLiveInput[] = []
@@ -659,7 +704,7 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
             ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
             : rawEnclosing
 
-          accNames.push({
+          const item: NormalizedAccNameInput = {
             role,
             accName,
             selector,
@@ -676,7 +721,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
               enclosingText,
               lang: findNearestLang(node),
             },
-          })
+          }
+          accNames.push(item)
+          if (role === 'link' || role === 'heading' || role === 'button')
+            linkPurposeEntries.push({ node, input: item })
         }
 
         // Head 1 (`aria-label`): explicit aria-label on landmarks, dialogs, tables, inputs, buttons, links.
@@ -783,6 +831,15 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
     }
   }
 
+  attachLinkPurposeContext(linkPurposeEntries, {
+    parent: node => node.parent,
+    scope: node => linkPurposeScope(node.attrs.role || node.tag, node.attrs.style, 'inert' in node.attrs),
+    passage: {
+      kind: node => elementPassageKind(node.tag, (node.attrs.role ?? '').toLowerCase(), node.attrs['aria-hidden'] === 'true'
+      || 'hidden' in node.attrs || linkPurposeScope(node.tag, node.attrs.style, 'inert' in node.attrs) === 'root'),
+      content: node => node.children,
+    },
+  })
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 

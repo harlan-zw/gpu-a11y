@@ -1,3 +1,5 @@
+import type { LinkPassageKind } from './link-passage.ts'
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type {
   AriaDescriptionInput,
   AriaLabelInput,
@@ -9,8 +11,9 @@ import type {
   PageAuditReport,
 } from './types.ts'
 import { auditExtractedBatch } from './auditor.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
-import { normalizeText } from './rules.ts'
+import { isLinkPurposeCandidate, normalizeText } from './rules.ts'
 
 export interface CdpSessionLike {
   send: (method: string, params?: Record<string, unknown>) => Promise<any>
@@ -40,6 +43,7 @@ interface CdpAxProperty {
 export interface CdpAxNode {
   nodeId: string
   ignored?: boolean
+  ignoredReasons?: CdpAxProperty[]
   role?: { value?: string }
   name?: { value?: string, sources?: CdpAxValueSource[] }
   description?: { value?: string, sources?: CdpAxValueSource[] }
@@ -379,6 +383,49 @@ function hasAriaDescriptionSource(node: CdpAxNode): boolean {
   return hasExplicitAriaDescriptionSource(node)
 }
 
+const AX_HIDDEN_REASONS = new Set(['ariaHiddenElement', 'ariaHiddenSubtree', 'inertElement', 'inertSubtree', 'notRendered', 'notVisible'])
+const AX_PASSAGE_CONTROLS = new Set(['link', 'button', 'togglebutton', 'popupbutton', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'spinbutton', 'switch', 'tab'])
+// Chrome can expose a standalone block as generic, so only cross known inline roles.
+const AX_PASSAGE_INLINE = new Set(['none', 'statictext', 'inlinetextbox', 'text', 'strong', 'emphasis', 'mark', 'code', 'superscript', 'subscript', 'time'])
+
+function axPassageKind(node: CdpAxNode): LinkPassageKind {
+  if (node.ignoredReasons?.some(reason => AX_HIDDEN_REASONS.has(reason.name)))
+    return 'hidden'
+  const role = (node.role?.value ?? '').toLowerCase()
+  if (role === 'paragraph')
+    return 'paragraph'
+  if (role === 'listitem')
+    return 'list-item'
+  if (AX_PASSAGE_CONTROLS.has(role))
+    return 'control'
+  return AX_PASSAGE_INLINE.has(role) ? 'inline' : 'boundary'
+}
+
+function inAxTreeOrder(entries: readonly LinkPurposeEntry<CdpAxNode>[], byId: ReadonlyMap<string, CdpAxNode>): LinkPurposeEntry<CdpAxNode>[] {
+  const byNode = new Map(entries.map(entry => [entry.node.nodeId, entry]))
+  const ordered: LinkPurposeEntry<CdpAxNode>[] = []
+  const visited = new Set<string>()
+  for (const node of byId.values()) {
+    if (node.parentId && byId.has(node.parentId))
+      continue
+    const pending = [node.nodeId]
+    while (pending.length) {
+      const id = pending.pop()!
+      if (visited.has(id))
+        continue
+      visited.add(id)
+      const entry = byNode.get(id)
+      if (entry)
+        ordered.push(entry)
+      const children = byId.get(id)?.childIds ?? []
+      for (let index = children.length - 1; index >= 0; index--)
+        pending.push(children[index]!)
+    }
+  }
+  // Partial CDP trees can omit childIds for nodes that still have a parentId.
+  return ordered.concat(entries.filter(entry => !visited.has(entry.node.nodeId)))
+}
+
 const TRAILING_SLASH_RE = /\/+$/
 
 function canonicalizeTargetUrl(rawUrl: string, pageUrl?: string): string {
@@ -429,6 +476,7 @@ export function extractFromAxTreeNodes(
   const bodyProse = proseParts.length > 0 ? normalizeText(proseParts.join(' ')).slice(0, 3000) : undefined
 
   const accNames: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<CdpAxNode>[] = []
   const ariaLabels: AriaLabelInput[] = []
   const ariaDescriptions: AriaDescriptionInput[] = []
   const ariaLives: AriaLiveInput[] = []
@@ -466,7 +514,7 @@ export function extractFromAxTreeNodes(
         ? [attrs?.name, attrs?.id, attrs?.autocomplete].filter(Boolean).join(' ')
         : (attrs?.href ?? attrs?.src ?? '')
 
-      accNames.push({
+      const item: NormalizedAccNameInput = {
         role: mappedRole,
         accName,
         selector,
@@ -482,7 +530,10 @@ export function extractFromAxTreeNodes(
           enclosingText: enclosingText || undefined,
           lang: attrs?.lang ?? pageLang,
         },
-      })
+      }
+      accNames.push(item)
+      if (mappedRole === 'link' || mappedRole === 'heading' || mappedRole === 'button')
+        linkPurposeEntries.push({ node, input: item })
     }
 
     // 2. Head 1 (`aria-label`)
@@ -580,6 +631,22 @@ export function extractFromAxTreeNodes(
     }
   }
 
+  if (linkPurposeEntries.some(({ input }) => isLinkPurposeCandidate(input))) {
+    attachLinkPurposeContext(inAxTreeOrder(linkPurposeEntries, byId), {
+      parent: node => node.parentId ? byId.get(node.parentId) : undefined,
+      scope: node => linkPurposeScope((node.role?.value ?? '').toLowerCase(), undefined, axPassageKind(node) === 'hidden'),
+      pageUrl,
+      passage: {
+        kind: axPassageKind,
+        content: (node) => {
+          const role = (node.role?.value ?? '').toLowerCase()
+          if (role === 'statictext' || role === 'inlinetextbox')
+            return [node.name?.value ?? '']
+          return (node.childIds ?? []).map(id => byId.get(id)).filter((child): child is CdpAxNode => Boolean(child))
+        },
+      },
+    })
+  }
   return { accNames, ariaLabels, ariaDescriptions, ariaLives, pageTitle, pageLang, bodyProse }
 }
 

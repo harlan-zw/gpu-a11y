@@ -10,7 +10,7 @@ import type {
   SemanticModel,
   V4HeadName,
 } from './types.ts'
-import { auditExtractedBatch, summarizeReport } from './auditor.ts'
+import { applyLinkPurposeEvidence, auditExtractedBatch, summarizeReport } from './auditor.ts'
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelRules, auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
@@ -330,7 +330,7 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
         entries.push({
           head: 'accname',
           input: normalized[i],
-          outcome: accOutcomes[i]!,
+          outcome: applyLinkPurposeEvidence(normalized[i], accOutcomes[i]!),
         })
       }
     }

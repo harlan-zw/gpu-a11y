@@ -1,10 +1,14 @@
+import type { LinkPurposeEntry } from './link-purpose.ts'
 import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import { elementPassageKind } from './link-passage.ts'
+import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
 
 export interface DomElementLike {
   tagName: string
   textContent: string | null
   parentElement: DomElementLike | null
+  childNodes?: ArrayLike<{ nodeType: number, textContent: string | null }>
   getAttribute: (name: string) => string | null
   hasAttribute: (name: string) => boolean
   closest?: (selector: string) => DomElementLike | null
@@ -14,6 +18,7 @@ export interface DomElementLike {
 
 export interface DomRootLike {
   querySelectorAll: (selector: string) => Iterable<DomElementLike> | ArrayLike<DomElementLike>
+  baseURI?: string
 }
 
 function getAdjacentTextNoSelf(el: DomElementLike): string {
@@ -43,6 +48,14 @@ function isHiddenElement(el: DomElementLike): boolean {
   return false
 }
 
+function elementChildren(node: DomElementLike): (DomElementLike | string)[] {
+  return Array.from(node.childNodes ?? []).flatMap((child): (DomElementLike | string)[] => {
+    if (child.nodeType === 3)
+      return [child.textContent ?? '']
+    return child.nodeType === 1 && 'getAttribute' in child ? [child as unknown as DomElementLike] : []
+  })
+}
+
 const WS_SPLIT_RE = /\s+/
 const HEADING_TAG_RE = /^h[1-6]$/
 
@@ -69,6 +82,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
   }
 
   const items: NormalizedAccNameInput[] = []
+  const linkPurposeEntries: LinkPurposeEntry<DomElementLike>[] = []
   let idx = 0
 
   for (const el of nodes) {
@@ -132,7 +146,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     if (!role || !accName)
       continue
 
-    items.push({
+    const item: NormalizedAccNameInput = {
       role,
       accName,
       selector: buildSelector(el),
@@ -144,7 +158,10 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         visibleLabel,
         isDownload,
       },
-    })
+    }
+    items.push(item)
+    if (role === 'link' || role === 'heading' || role === 'button')
+      linkPurposeEntries.push({ node: el, input: item })
   }
 
   const targetSets = new Map<string, Set<string>>()
@@ -168,5 +185,15 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     }
   }
 
+  attachLinkPurposeContext(linkPurposeEntries, {
+    parent: node => node.parentElement ?? undefined,
+    scope: node => linkPurposeScope((node.getAttribute('role') || node.tagName).toLowerCase(), node.getAttribute('style'), node.hasAttribute('inert')),
+    pageUrl: root.baseURI,
+    passage: {
+      kind: node => elementPassageKind(node.tagName.toLowerCase(), (node.getAttribute('role') ?? '').toLowerCase(), node.getAttribute('aria-hidden') === 'true'
+      || node.hasAttribute('hidden') || linkPurposeScope(node.tagName.toLowerCase(), node.getAttribute('style'), node.hasAttribute('inert')) === 'root'),
+      content: elementChildren,
+    },
+  })
   return items
 }
