@@ -1,10 +1,11 @@
-import type { AccNameInput, AuditOutcome, ElementRole } from './types.ts'
+import type { AccNameInput, AuditOutcome, ElementRole, WcagReference } from './types.ts'
 import { auditWithModel } from './auditor.ts'
 import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelWithModel } from './checks/aria-label.ts'
 import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { normalizeText } from './rules.ts'
+import { attachWcag } from './wcag.ts'
 
 export interface SemanticAccNameRuleOptions {
   /** Override ML fail threshold (default 0.85). */
@@ -15,6 +16,8 @@ export interface SemanticAccNameRuleOptions {
   includeReview?: boolean
   /** Audit mode: hybrid (default), rules, or model. */
   mode?: 'hybrid' | 'rules' | 'model'
+  /** Conformance filter: 'a' (Level A), 'aa' (Level A + AA), or 'all' (default, includes best-practice). */
+  level?: 'a' | 'aa' | 'all'
 }
 
 export interface AstNode {
@@ -241,12 +244,13 @@ export const semanticAccNameRule = {
           reviewThreshold: { type: 'number', minimum: 0, maximum: 1 },
           includeReview: { type: 'boolean' },
           mode: { type: 'string', enum: ['hybrid', 'rules', 'model'] },
+          level: { type: 'string', enum: ['a', 'aa', 'all'] },
         },
         additionalProperties: false,
       },
     ],
     messages: {
-      semanticDefect: 'Semantic a11y ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+      semanticDefect: 'Semantic a11y ({{defect}}, {{confidence}}%, {{wcag}}): "{{accName}}": {{reason}}',
     },
   },
 
@@ -263,21 +267,7 @@ export const semanticAccNameRule = {
         failThreshold: opts.failThreshold,
         reviewThreshold: opts.reviewThreshold,
       })
-      if (outcome._tag !== 'Flag')
-        return
-      if (outcome.status === 'review' && !opts.includeReview)
-        return
-
-      context.report({
-        node,
-        messageId: 'semanticDefect',
-        data: {
-          defect: outcome.defect,
-          confidence: String(Math.round(outcome.confidence * 100)),
-          accName: normalizeText(input.accName).slice(0, 80),
-          reason: outcome.reason,
-        },
-      })
+      reportOutcome(context, node, input.accName, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
     }
 
     const jsxVisitor: Record<string, (node: AstNode) => void> = {
@@ -337,6 +327,7 @@ export const semanticAccNameRule = {
         const interactive = role === 'link' || role === 'button' || (element ? hasInteractiveJsxAncestor(element) : false)
         const urlHint = getJsxAttr(opening, 'src').value ?? getJsxAttr(opening, 'href').value ?? getJsxAttr(opening, 'to').value ?? ''
         const isDownload = getJsxAttr(opening, 'download').present
+        const isDisclosure = role === 'button' && (getJsxAttr(opening, 'aria-expanded').present || getJsxAttr(opening, 'aria-haspopup').present)
 
         reportIfDefect(opening, {
           role,
@@ -348,6 +339,7 @@ export const semanticAccNameRule = {
             duplicateCount: 1,
             visibleLabel,
             isDownload,
+            isDisclosure: isDisclosure || undefined,
           },
         })
       },
@@ -414,6 +406,7 @@ export const semanticAccNameRule = {
         const interactive = role === 'link' || role === 'button' || hasInteractiveVueAncestor(node)
         const urlHint = getVueAttr(node, 'src').value ?? getVueAttr(node, 'href').value ?? getVueAttr(node, 'to').value ?? ''
         const isDownload = getVueAttr(node, 'download').present
+        const isDisclosure = role === 'button' && (getVueAttr(node, 'aria-expanded').present || getVueAttr(node, 'aria-haspopup').present)
 
         reportIfDefect(node.startTag ?? node, {
           role,
@@ -425,6 +418,7 @@ export const semanticAccNameRule = {
             duplicateCount: 1,
             visibleLabel,
             isDownload,
+            isDisclosure: isDisclosure || undefined,
           },
         })
       },
@@ -464,10 +458,25 @@ const SHARED_RULE_SCHEMA = [
       reviewThreshold: { type: 'number', minimum: 0, maximum: 1 },
       includeReview: { type: 'boolean' },
       mode: { type: 'string', enum: ['hybrid', 'rules', 'model'] },
+      level: { type: 'string', enum: ['a', 'aa', 'all'] },
     },
     additionalProperties: false,
   },
 ]
+
+function matchesWcagLevel(wcag: WcagReference | undefined, level: 'a' | 'aa' | 'all'): boolean {
+  if (level === 'all')
+    return true
+  if (level === 'a')
+    return wcag?.level === 'A'
+  return wcag?.level === 'A' || wcag?.level === 'AA'
+}
+
+function formatWcagShort(wcag: WcagReference | undefined): string {
+  if (!wcag)
+    return 'WAI best-practice'
+  return wcag.sc ? `WCAG ${wcag.sc} Level ${wcag.level} ${wcag.url}` : `${wcag.title} ${wcag.url}`
+}
 
 function resolveAriaLabelEslintRole(rawTag: string, roleAttr?: string): string | undefined {
   const role = roleAttr?.toLowerCase()
@@ -491,12 +500,16 @@ function reportOutcome(
   context: RuleContextLike,
   node: AstNode,
   label: string,
-  outcome: AuditOutcome,
+  rawOutcome: AuditOutcome,
   includeReview: boolean,
+  level: 'a' | 'aa' | 'all' = 'all',
 ): void {
+  const outcome = attachWcag(rawOutcome)
   if (outcome._tag !== 'Flag')
     return
   if (outcome.status === 'review' && !includeReview)
+    return
+  if (!matchesWcagLevel(outcome.wcag, level))
     return
   context.report({
     node,
@@ -504,6 +517,7 @@ function reportOutcome(
     data: {
       defect: outcome.defect,
       confidence: String(Math.round(outcome.confidence * 100)),
+      wcag: formatWcagShort(outcome.wcag),
       accName: normalizeText(label).slice(0, 80),
       reason: outcome.reason,
     },
@@ -518,7 +532,7 @@ export const ariaLabelRule = {
     },
     schema: SHARED_RULE_SCHEMA,
     messages: {
-      semanticDefect: 'Semantic aria-label ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+      semanticDefect: 'Semantic aria-label ({{defect}}, {{confidence}}%, {{wcag}}): "{{accName}}": {{reason}}',
     },
   },
 
@@ -543,7 +557,7 @@ export const ariaLabelRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, opening, ariaLabel, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, opening, ariaLabel, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 
@@ -567,7 +581,7 @@ export const ariaLabelRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, node.startTag ?? node, ariaLabel, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, node.startTag ?? node, ariaLabel, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 
@@ -583,7 +597,7 @@ export const ariaDescriptionRule = {
     },
     schema: SHARED_RULE_SCHEMA,
     messages: {
-      semanticDefect: 'Semantic aria-description ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+      semanticDefect: 'Semantic aria-description ({{defect}}, {{confidence}}%, {{wcag}}): "{{accName}}": {{reason}}',
     },
   },
 
@@ -603,7 +617,7 @@ export const ariaDescriptionRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, opening, desc, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, opening, desc, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 
@@ -622,7 +636,7 @@ export const ariaDescriptionRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, node.startTag ?? node, desc, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, node.startTag ?? node, desc, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 
@@ -638,7 +652,7 @@ export const ariaLiveRule = {
     },
     schema: SHARED_RULE_SCHEMA,
     messages: {
-      semanticDefect: 'Semantic aria-live ({{defect}}, {{confidence}}%): "{{accName}}": {{reason}}',
+      semanticDefect: 'Semantic aria-live ({{defect}}, {{confidence}}%, {{wcag}}): "{{accName}}": {{reason}}',
     },
   },
 
@@ -674,7 +688,7 @@ export const ariaLiveRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, opening, combinedText, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, opening, combinedText, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 
@@ -708,7 +722,7 @@ export const ariaLiveRule = {
           model,
           { mode: opts.mode ?? 'hybrid', failThreshold: opts.failThreshold, reviewThreshold: opts.reviewThreshold },
         )
-        reportOutcome(context, node.startTag ?? node, combinedText, outcome, Boolean(opts.includeReview))
+        reportOutcome(context, node.startTag ?? node, combinedText, outcome, Boolean(opts.includeReview), opts.level ?? 'all')
       },
     }
 

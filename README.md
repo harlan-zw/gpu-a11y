@@ -44,10 +44,13 @@ Audit any URL, pipe HTML over stdin, or pass local files and directories:
 
 ```bash
 pnpm dlx gpu-a11y https://example.com
+pnpm dlx gpu-a11y --level aa https://example.com
 curl -sL https://example.com | pnpm exec gpu-a11y --json --ci
 pnpm exec gpu-a11y ./dist --ci
 pnpm exec gpu-a11y ./dist --sarif > gpu-a11y.sarif
 ```
+
+Every finding links directly to its W3C WCAG 2.2 or WAI-ARIA reference (`Spec:` in CLI output, `helpUri` in SARIF, inline in ESLint/Oxlint). Use `--level a` or `--level aa` to filter out `best-practice` findings.
 
 ### Node / Vitest / Playwright
 
@@ -90,7 +93,7 @@ console.log(report.failed, report.findings)
 import { gpuA11yEslint } from 'gpu-a11y/eslint'
 
 export default [
-  gpuA11yEslint({ severity: 'warn' }),
+  gpuA11yEslint({ severity: 'warn', level: 'aa' }),
 ]
 ```
 
@@ -148,6 +151,8 @@ const report = await auditor.auditPage(page)
 
 <details>
 <summary><b>Browser &amp; optional WebGPU (<code>gpu-a11y/browser</code>)</b></summary>
+
+Try the zero-backend 1-page browser playground locally with `pnpm demo` (serves [demo/index.html](demo/index.html)):
 
 ```ts
 import { createWebGpuAuditor, loadModelFromUrl } from 'gpu-a11y/browser'

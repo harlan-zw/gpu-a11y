@@ -83,6 +83,7 @@
   },
   "scripts": {
     "build": "obuild",
+    "demo": "pnpm build && node --experimental-strip-types scripts/serve-demo.ts",
     "dev:prepare": "obuild --stub",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "eval:web": "node --experimental-strip-types eval/real-web-eval.ts",

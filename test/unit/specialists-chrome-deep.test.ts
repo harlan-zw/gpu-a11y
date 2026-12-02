@@ -402,4 +402,21 @@ describe('modular per-check lite specialists, HTML wiring, ESLint, Chrome AXTree
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('extracts disclosure state from Chrome CDP AXNode properties for nav More buttons', () => {
+    const nodes: CdpAxNode[] = [
+      { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2'] },
+      {
+        nodeId: '2',
+        parentId: '1',
+        role: { value: 'button' },
+        name: { value: 'More' },
+        properties: [{ name: 'expanded', value: { value: false } }],
+      },
+    ]
+    const batch = extractFromAxTreeNodes(nodes)
+    expect(batch.accNames).toHaveLength(1)
+    expect(batch.accNames[0]?.context.isDisclosure).toBe(true)
+    expect(auditAccName(batch.accNames[0]!).status).toBe('pass')
+  })
 })
