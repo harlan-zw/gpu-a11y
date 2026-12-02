@@ -282,7 +282,7 @@ function isDesktopHiddenClass(cls: string): boolean {
   return (hasHidden && !hasTwDesktopShow) || (hasDNone && !hasBsDesktopShow)
 }
 
-function canonicalizeLinkTarget(href: string, pageUrl?: string): string {
+export function canonicalizeLinkTarget(href: string, pageUrl?: string): string {
   const raw = href.trim()
   if (!raw)
     return ''
@@ -796,6 +796,7 @@ export function extractAllFromHtml(html: string, options?: { url?: string }): Ex
             ? (rawEnclosing ? `${fieldsetLegend} ${rawEnclosing}` : fieldsetLegend)
             : rawEnclosing
 
+          const isDisclosure = role === 'button' && ('aria-expanded' in node.attrs || 'aria-haspopup' in node.attrs)
           const item: NormalizedAccNameInput = {
             role,
             accName,
@@ -812,6 +813,7 @@ export function extractAllFromHtml(html: string, options?: { url?: string }): Ex
               fieldsetLegend,
               enclosingText,
               lang: findNearestLang(node),
+              isDisclosure: isDisclosure || undefined,
             },
           }
           accNames.push(item)

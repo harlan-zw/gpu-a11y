@@ -44,6 +44,7 @@ export type { DecodedHeadWeights, DecodedWeights } from './model-cpu.ts'
 export { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
 export { sha256Hex } from './sha256.ts'
 export type * from './types.ts'
+export { attachWcag, resolveWcagReference } from './wcag.ts'
 export { createWebGpuModel, isWebGpuSupported, MLP_WGSL_SHADER } from './webgpu.ts'
 
 export interface BrowserAuditor {

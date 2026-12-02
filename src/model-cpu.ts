@@ -13,6 +13,7 @@ import type {
 } from './types.ts'
 import { extractCharHashesV4, extractV4Features, extractV8RuleFeatures, extractV9RuleFeatures, extractV10RuleFeatures, tokenizeUrlV8, tokenizeWordsV4 } from './features-v4.ts'
 import { sha256Hex } from './sha256.ts'
+import { resolveWcagReference } from './wcag.ts'
 
 export interface DecodedHeadWeights {
   fc1Weight: Float32Array
@@ -494,6 +495,7 @@ export function logitsToPrediction(
   const failThreshold = thresholds?.failThreshold ?? hm.failThreshold
   const reviewThreshold = thresholds?.reviewThreshold ?? hm.reviewThreshold
 
+  const ruleId = `gpu-a11y/${head}`
   const outcome: AuditOutcome = (failProb >= failThreshold && defect !== 'ok')
     ? {
         _tag: 'Flag',
@@ -501,8 +503,9 @@ export function logitsToPrediction(
         defect,
         confidence: failProb,
         reason: describeDefect(defect),
-        ruleId: `gpu-a11y/${head}`,
+        ruleId,
         source: 'model',
+        wcag: resolveWcagReference(ruleId, defect),
       }
     : (failProb >= reviewThreshold && defect !== 'ok')
         ? {
@@ -511,8 +514,9 @@ export function logitsToPrediction(
             defect,
             confidence: failProb,
             reason: `Review suggested: ${describeDefect(defect).toLowerCase()}`,
-            ruleId: `gpu-a11y/${head}`,
+            ruleId,
             source: 'model',
+            wcag: resolveWcagReference(ruleId, defect),
           }
         : {
             _tag: 'Pass',

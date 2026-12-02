@@ -26,6 +26,7 @@ interface ParsedArgs {
   rulesOnly: boolean
   failThreshold?: number
   checks?: V4HeadName[]
+  level?: 'a' | 'aa' | 'all'
   dtype?: DeepWeightDtype | 'all'
   dir?: string
   baseUrl?: string
@@ -60,6 +61,7 @@ Options:
   --ci                 Exit with code 1 when any fail defect is found
   --strict             Also treat low-confidence review items as failures with --ci
   --checks <list>      Comma-separated checks: accname,aria-label,aria-description,aria-live
+  --level <a|aa|all>   Filter findings by WCAG conformance level (default: all)
   --threshold <0..1>   Override ML fail threshold (defaults to per-check calibrated thresholds)
   --rules-only         Run deterministic Layer 1 rules without the ML model
   --dtype <kind>       Weight dtype for download-deep: q8 (CPU/WASM), fp16 (WebGPU), or all
@@ -79,6 +81,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let rulesOnly = false
   let failThreshold: number | undefined
   let checks: V4HeadName[] | undefined
+  let level: 'a' | 'aa' | 'all' | undefined
   let dtype: DeepWeightDtype | 'all' | undefined
   let dir: string | undefined
   let baseUrl: string | undefined
@@ -141,6 +144,16 @@ function parseArgs(argv: string[]): ParsedArgs {
       }
       checks = parsedChecks
     }
+    else if (flag === '--level') {
+      const raw = takeValue()?.toLowerCase()
+      if (!raw)
+        break
+      if (raw !== 'a' && raw !== 'aa' && raw !== 'all') {
+        error = `Unknown level: ${raw}. Use a, aa, or all.`
+        break
+      }
+      level = raw
+    }
     else if (flag === '--threshold') {
       const raw = takeValue()
       if (!raw)
@@ -183,7 +196,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks, dtype, dir, baseUrl, error }
+  return { command, targets, json, sarif, ci, strict, rulesOnly, failThreshold, checks, level, dtype, dir, baseUrl, error }
 }
 
 function collectHtmlFiles(target: string): string[] {
@@ -209,12 +222,53 @@ function collectHtmlFiles(target: string): string[] {
   return out
 }
 
+function filterReportByLevel(report: PageAuditReport, level?: 'a' | 'aa' | 'all'): PageAuditReport {
+  if (!level || level === 'all')
+    return report
+  const matches = (entry: ElementAuditEntry): boolean => {
+    if (entry.outcome._tag !== 'Flag')
+      return false
+    const lvl = entry.outcome.wcag?.level
+    if (level === 'a')
+      return lvl === 'A'
+    return lvl === 'A' || lvl === 'AA'
+  }
+  const findings = report.findings.filter(matches)
+  let failed = 0
+  let review = 0
+  for (const f of findings) {
+    if (f.outcome.status === 'fail')
+      failed++
+    else if (f.outcome.status === 'review')
+      review++
+  }
+  return {
+    ...report,
+    findings,
+    failed,
+    review,
+    passed: Math.max(0, report.total - failed - review),
+  }
+}
+
 function toSarif(fileReports: Array<{ file: string, report: PageAuditReport }>): Record<string, unknown> {
   const results: Array<Record<string, unknown>> = []
+  const rulesById = new Map<string, Record<string, unknown>>()
   for (const { file, report } of fileReports) {
     for (const finding of report.findings) {
       if (finding.outcome._tag !== 'Flag')
         continue
+      const wcag = finding.outcome.wcag
+      if (!rulesById.has(finding.outcome.ruleId)) {
+        const desc = wcag
+          ? (wcag.sc ? `WCAG 2.2 SC ${wcag.sc} ${wcag.title} (Level ${wcag.level})` : wcag.title)
+          : finding.outcome.reason
+        rulesById.set(finding.outcome.ruleId, {
+          id: finding.outcome.ruleId,
+          shortDescription: { text: desc },
+          ...(wcag?.url ? { helpUri: wcag.url } : {}),
+        })
+      }
       results.push({
         ruleId: finding.outcome.ruleId,
         level: finding.outcome.status === 'fail' ? 'error' : 'warning',
@@ -242,6 +296,7 @@ function toSarif(fileReports: Array<{ file: string, report: PageAuditReport }>):
           driver: {
             name: 'gpu-a11y',
             informationUri: 'https://github.com/harlan-zw/gpu-a11y',
+            rules: [...rulesById.values()],
           },
         },
         results,
@@ -257,7 +312,11 @@ function formatFinding(file: string, entry: ElementAuditEntry): string {
   const pct = Math.round(entry.outcome.confidence * 100)
   const loc = entry.input.line ? `${file}:${entry.input.line}` : file
   const roleLabel = entry.input.role
-  return `  ${badge}  ${loc} (${entry.input.selector ?? roleLabel})\n        Spoken as: "${entry.input.accName}" (${roleLabel})\n        ${entry.outcome.defect} [${entry.outcome.source} ${pct}%]: ${entry.outcome.reason}`
+  const wcag = entry.outcome.wcag
+  const specLine = wcag
+    ? `\n        Spec: ${wcag.sc ? `WCAG 2.2 SC ${wcag.sc} ${wcag.title} (Level ${wcag.level})` : `${wcag.title} (${wcag.level})`} ${wcag.url}`
+    : ''
+  return `  ${badge}  ${loc} (${entry.input.selector ?? roleLabel})\n        Spoken as: "${entry.input.accName}" (${roleLabel})\n        ${entry.outcome.defect} [${entry.outcome.source} ${pct}%]: ${entry.outcome.reason}${specLine}`
 }
 
 /** Run the async `download-deep` CLI subcommand to pre-warm and SHA-256-verify Tier-2 ONNX weights. */
@@ -373,37 +432,7 @@ export function runCli(argv: string[], io?: CliIo): number {
     }
   }
 
-  const totalFailed = fileReports.reduce((sum, r) => sum + r.report.failed, 0)
-  const totalReview = fileReports.reduce((sum, r) => sum + r.report.review, 0)
-  const totalChecked = fileReports.reduce((sum, r) => sum + r.report.total, 0)
-  const totalMs = fileReports.reduce((sum, r) => sum + r.report.durationMs, 0)
-
-  if (parsed.json) {
-    out.stdout(JSON.stringify({
-      files: fileReports,
-      summary: {
-        files: fileReports.length,
-        checked: totalChecked,
-        failed: totalFailed,
-        review: totalReview,
-        durationMs: Number(totalMs.toFixed(3)),
-      },
-    }, null, 2))
-  }
-  else if (parsed.sarif) {
-    out.stdout(JSON.stringify(toSarif(fileReports), null, 2))
-  }
-  else {
-    for (const { file, report } of fileReports) {
-      for (const finding of report.findings)
-        out.stdout(formatFinding(file, finding))
-    }
-    out.stdout(`\ngpu-a11y: checked ${totalChecked} elements across ${fileReports.length} file(s) in ${totalMs.toFixed(2)} ms (${totalFailed} fail, ${totalReview} review)`)
-  }
-
-  if (parsed.ci && (totalFailed > 0 || (parsed.strict && totalReview > 0)))
-    return 1
-  return 0
+  return emitReports(parsed, fileReports, out)
 }
 
 async function defaultFetchHtml(url: string): Promise<string> {
@@ -416,7 +445,10 @@ async function defaultFetchHtml(url: string): Promise<string> {
   return await res.text()
 }
 
-function emitReports(parsed: ParsedArgs, fileReports: Array<{ file: string, report: PageAuditReport }>, out: CliIo): number {
+function emitReports(parsed: ParsedArgs, rawReports: Array<{ file: string, report: PageAuditReport }>, out: CliIo): number {
+  const fileReports = parsed.level && parsed.level !== 'all'
+    ? rawReports.map(r => ({ file: r.file, report: filterReportByLevel(r.report, parsed.level) }))
+    : rawReports
   const totalFailed = fileReports.reduce((sum, r) => sum + r.report.failed, 0)
   const totalReview = fileReports.reduce((sum, r) => sum + r.report.review, 0)
   const totalChecked = fileReports.reduce((sum, r) => sum + r.report.total, 0)

@@ -1,5 +1,6 @@
 import type { LinkPurposeEntry } from './link-purpose.ts'
 import type { ElementRole, NormalizedAccNameInput } from './types.ts'
+import { canonicalizeLinkTarget } from './html.ts'
 import { elementPassageKind } from './link-passage.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { normalizeText } from './rules.ts'
@@ -146,6 +147,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
     if (!role || !accName)
       continue
 
+    const isDisclosure = role === 'button' && (el.getAttribute('aria-expanded') !== null || el.getAttribute('aria-haspopup') !== null)
     const item: NormalizedAccNameInput = {
       role,
       accName,
@@ -157,6 +159,7 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         duplicateCount: 1,
         visibleLabel,
         isDownload,
+        isDisclosure: isDisclosure || undefined,
       },
     }
     items.push(item)
@@ -196,7 +199,11 @@ export function extractFromDocument(root: DomRootLike): NormalizedAccNameInput[]
         targets = new Set<string>()
         targetSets.set(key, targets)
       }
-      targets.add(item.context.urlHint || `${item.selector ?? 'el'}@${i}:${idx}`)
+      const pageHref = typeof globalThis !== 'undefined' && 'location' in globalThis ? (globalThis as { location?: { href?: string } }).location?.href : undefined
+      const targetKey = item.role === 'link' && item.context.urlHint
+        ? canonicalizeLinkTarget(item.context.urlHint, pageHref)
+        : (item.context.urlHint || `${item.selector ?? 'el'}@${i}:${idx}`)
+      targets.add(targetKey)
     }
   }
 

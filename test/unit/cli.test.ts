@@ -131,4 +131,21 @@ describe('gpu-a11y CLI', () => {
     expect(parsed.files[0].file).toBe('https://example.com/docs')
     expect(parsed.summary.failed).toBe(0)
   })
+
+  it('filters findings by --level a and emits W3C helpUri in SARIF output', () => {
+    const html = `
+      <button aria-label="copy button">Copy</button>
+      <a href="/docs" aria-label="Open navigation">Menu</a>
+    `
+    const allLines: string[] = []
+    expect(runCli(['--json'], { stdout: l => allLines.push(l), stderr: () => {}, readStdin: () => html, stdinIsTTY: false })).toBe(0)
+    const allParsed = JSON.parse(allLines.join('\n'))
+    expect(allParsed.summary.failed).toBeGreaterThanOrEqual(2)
+
+    const levelALines: string[] = []
+    expect(runCli(['--level', 'a', '--sarif', '--ci'], { stdout: l => levelALines.push(l), stderr: () => {}, readStdin: () => html, stdinIsTTY: false })).toBe(1)
+    const sarif = JSON.parse(levelALines.join('\n'))
+    expect(sarif.runs[0].results.map((r: { ruleId: string }) => r.ruleId)).toEqual(['gpu-a11y/label-in-name'])
+    expect(sarif.runs[0].tool.driver.rules[0].helpUri).toBe('https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html')
+  })
 })

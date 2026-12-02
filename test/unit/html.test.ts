@@ -249,4 +249,37 @@ describe('auditHtml & axe adapter', () => {
     const report = auditHtml(html, { url: 'https://nuxtseo.com/docs/intro' })
     expect(report.failed).toBe(0)
   })
+
+  it('attaches W3C WCAG metadata, catches chart placeholders and bare stat links, and exempts nav More disclosures and localhost links', () => {
+    const html = `
+      <nav><button aria-expanded="false">More</button></nav>
+      <p>Open <a href="http://localhost:3000">http://localhost:3000</a> in your browser.</p>
+      <svg role="img" aria-label="Chart visualization"></svg>
+      <a href="https://github.com/nuxt/devtools">3.3K</a>
+      <button aria-label="copy button">Copy</button>
+      <a href="https://vercel.com"><img src="/vercel.svg" alt="Vercel logo"><span>Vercel</span></a>
+    `
+    const report = auditHtml(html, { url: 'https://nuxt.com/modules' })
+    const byRule = new Map(report.findings.map(f => [f.outcome._tag === 'Flag' ? f.outcome.ruleId : '', f.outcome]))
+
+    // Exempted patterns do not fire.
+    expect(byRule.has('gpu-a11y/generic-interactive')).toBe(false)
+    expect(byRule.has('gpu-a11y/filename')).toBe(false)
+
+    // Caught patterns carry accurate W3C WCAG / WAI-ARIA metadata.
+    const chart = byRule.get('gpu-a11y/generic-alt')
+    expect(chart?._tag === 'Flag' && chart.wcag?.sc).toBe('1.1.1')
+    expect(chart?._tag === 'Flag' && chart.wcag?.level).toBe('A')
+
+    const stat = byRule.get('gpu-a11y/bare-stat-link')
+    expect(stat?._tag === 'Flag' && stat.wcag?.sc).toBe('2.4.4')
+    expect(stat?._tag === 'Flag' && stat.wcag?.level).toBe('A')
+
+    const roleEcho = byRule.get('gpu-a11y/aria-label-role-echo')
+    expect(roleEcho?._tag === 'Flag' && roleEcho.wcag?.level).toBe('best-practice')
+    expect(roleEcho?._tag === 'Flag' && roleEcho.wcag?.url).toContain('w3.org/WAI/ARIA/apg')
+
+    const logoRedundant = byRule.get('gpu-a11y/exact-redundant')
+    expect(logoRedundant?._tag === 'Flag' && logoRedundant.wcag?.level).toBe('best-practice')
+  })
 })
