@@ -7,7 +7,7 @@ export type { SemanticAccNameRuleOptions } from './eslint-core.ts'
 export const plugin = {
   meta: {
     name: 'gpu-a11y',
-    version: '0.2.1',
+    version: '0.3.0',
   },
   rules: {
     'semantic-accname': semanticAccNameRule,

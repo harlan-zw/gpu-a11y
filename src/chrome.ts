@@ -11,6 +11,7 @@ import type {
   PageAuditReport,
 } from './types.ts'
 import { auditExtractedBatch } from './auditor.ts'
+import { canonicalizeLinkTarget } from './html.ts'
 import { attachLinkPurposeContext, linkPurposeScope } from './link-purpose.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { isLinkPurposeCandidate, normalizeText } from './rules.ts'
@@ -443,21 +444,6 @@ function inAxTreeOrder(entries: readonly LinkPurposeEntry<CdpAxNode>[], byId: Re
   return ordered.concat(entries.filter(entry => !visited.has(entry.node.nodeId)))
 }
 
-const TRAILING_SLASH_RE = /\/+$/
-
-function canonicalizeTargetUrl(rawUrl: string, pageUrl?: string): string {
-  const trimmed = rawUrl.trim()
-  if (!trimmed)
-    return ''
-  try {
-    const u = pageUrl ? new URL(trimmed, pageUrl) : new URL(trimmed)
-    return `${u.origin}${u.pathname.replace(TRAILING_SLASH_RE, '') || '/'}${u.search}`
-  }
-  catch {
-    return trimmed.replace(TRAILING_SLASH_RE, '')
-  }
-}
-
 /**
  * Pure parser: convert a raw Chrome CDP `Accessibility.getFullAXTree` node list (plus optional DOM attribute map)
  * into a structured `ExtractedAuditBatch` across all 4 specialist checks.
@@ -531,6 +517,11 @@ export function extractFromAxTreeNodes(
         ? [attrs?.name, attrs?.id, attrs?.autocomplete].filter(Boolean).join(' ')
         : (attrs?.href ?? attrs?.src ?? '')
 
+      const isDisclosure = mappedRole === 'button' && (
+        getAxProp(node, 'expanded') !== undefined
+        || (getAxProp(node, 'hasPopup') !== undefined && getAxProp(node, 'hasPopup') !== 'false')
+      )
+
       const item: NormalizedAccNameInput = {
         role: mappedRole,
         accName,
@@ -542,6 +533,7 @@ export function extractFromAxTreeNodes(
           duplicateCount: 1,
           visibleLabel,
           isDownload: Boolean(attrs?.isDownload),
+          isDisclosure: isDisclosure || undefined,
           tableHeaders: findAxTableHeaders(node, byId),
           fieldsetLegend,
           enclosingText: enclosingText || undefined,
@@ -645,7 +637,7 @@ export function extractFromAxTreeNodes(
         targetSets.set(key, set)
       }
       const target = item.context.urlHint
-        ? canonicalizeTargetUrl(item.context.urlHint, pageUrl)
+        ? canonicalizeLinkTarget(item.context.urlHint, pageUrl)
         : `${item.selector ?? 'el'}#${set.size}`
       set.add(target)
     }

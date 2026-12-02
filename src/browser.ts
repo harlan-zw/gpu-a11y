@@ -12,7 +12,7 @@ import type {
 } from './types.ts'
 import { auditBatchAsync, auditBatchWithModel, auditExtractedBatch, auditWithModel } from './auditor.ts'
 import { extractFromDocument } from './dom.ts'
-import { extractAllFromHtml, extractFromHtml } from './html.ts'
+import { extractAllFromHtml } from './html.ts'
 import { createCpuModel } from './model-cpu.ts'
 import { createWebGpuModel, isWebGpuSupported } from './webgpu.ts'
 
@@ -50,14 +50,14 @@ export { createWebGpuModel, isWebGpuSupported, MLP_WGSL_SHADER } from './webgpu.
 export interface BrowserAuditor {
   readonly backend: 'cpu'
   auditAccName: (input: AccNameInput, options?: AuditOptions) => AuditOutcome
-  auditHtml: (html: string, options?: AuditOptions) => PageAuditReport
+  auditHtml: (html: string, options?: AuditOptions & { url?: string }) => PageAuditReport
   auditDocument: (root: Parameters<typeof extractFromDocument>[0], options?: AuditOptions) => PageAuditReport
 }
 
 export interface WebGpuAuditor {
   readonly backend: 'webgpu'
   auditBatch: (inputs: readonly AccNameInput[], options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
-  auditHtml: (html: string, options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
+  auditHtml: (html: string, options?: Omit<AuditOptions, 'model'> & { url?: string }) => Promise<PageAuditReport>
   auditDocument: (root: Parameters<typeof extractFromDocument>[0], options?: Omit<AuditOptions, 'model'>) => Promise<PageAuditReport>
   dispose: () => void
 }
@@ -70,7 +70,8 @@ export function createBrowserAuditor(model: SemanticModel, defaults?: Omit<Audit
       return auditWithModel(input, model, { ...defaults, ...options })
     },
     auditHtml(html, options) {
-      return auditExtractedBatch(extractAllFromHtml(html), model, { ...defaults, ...options })
+      const { url, ...auditOpts } = options ?? {}
+      return auditExtractedBatch(extractAllFromHtml(html, url ? { url } : undefined), model, { ...defaults, ...auditOpts })
     },
     auditDocument(root, options) {
       return auditBatchWithModel(extractFromDocument(root), model, { ...defaults, ...options })
@@ -86,7 +87,8 @@ export function createWebGpuAuditor(model: AsyncSemanticModel, defaults?: Omit<A
       return auditBatchAsync(inputs, model, { ...defaults, ...options })
     },
     auditHtml(html, options) {
-      return auditBatchAsync(extractFromHtml(html), model, { ...defaults, ...options })
+      const { url, ...auditOpts } = options ?? {}
+      return auditBatchAsync(extractAllFromHtml(html, url ? { url } : undefined).accNames, model, { ...defaults, ...auditOpts })
     },
     auditDocument(root, options) {
       return auditBatchAsync(extractFromDocument(root), model, { ...defaults, ...options })

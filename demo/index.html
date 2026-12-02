@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gpu-a11y: Local Semantic Accessibility Playground</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0b0d12;
+      --surface: #131722;
+      --surface-2: #1a2030;
+      --border: #273046;
+      --text: #eef2ff;
+      --muted: #9aa7c2;
+      --accent: #38bdf8;
+      --accent-ink: #04131c;
+      --fail: #fb7185;
+      --fail-bg: rgba(251, 113, 133, 0.14);
+      --review: #fbbf24;
+      --review-bg: rgba(251, 191, 36, 0.14);
+      --pass: #34d399;
+      --pass-bg: rgba(52, 211, 153, 0.14);
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fc;
+        --surface: #ffffff;
+        --surface-2: #f1f5f9;
+        --border: #d8e0ec;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0284c7;
+        --accent-ink: #ffffff;
+        --fail: #be123c;
+        --fail-bg: rgba(190, 18, 60, 0.09);
+        --review: #b45309;
+        --review-bg: rgba(180, 83, 9, 0.10);
+        --pass: #047857;
+        --pass-bg: rgba(4, 120, 87, 0.10);
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-family: var(--mono);
+      color: var(--muted);
+    }
+
+    .pill strong { color: var(--text); font-weight: 600; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .url-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 14px;
+      padding: 12px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .url-bar label {
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .url-bar input {
+      flex: 1 1 280px;
+      font: inherit;
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .url-bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .url-bar button[type="submit"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+      padding: 8px 16px;
+    }
+
+    .url-bar button[disabled] {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .group-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    button {
+      font: inherit;
+      font-size: 0.85rem;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    button:hover { border-color: var(--accent); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .panel-head label,
+    .panel-head h2 {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 380px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      line-height: 1.55;
+      resize: vertical;
+    }
+
+    textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .stat {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .stat .val {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 700;
+      font-family: var(--mono);
+    }
+
+    .stat .lbl {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .stat.fail .val { color: var(--fail); }
+    .stat.review .val { color: var(--review); }
+    .stat.pass .val { color: var(--pass); }
+
+    .findings {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 480px;
+      overflow-y: auto;
+    }
+
+    .card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--fail);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .card.review { border-left-color: var(--review); }
+
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 0.8rem;
+      font-family: var(--mono);
+    }
+
+    .badge {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.72rem;
+    }
+
+    .badge.fail { background: var(--fail-bg); color: var(--fail); }
+    .badge.review { background: var(--review-bg); color: var(--review); }
+    .badge.level { background: var(--surface); border: 1px solid var(--border); color: var(--text); text-transform: none; }
+
+    .spoken {
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      margin: 4px 0;
+    }
+
+    .reason {
+      margin: 4px 0 6px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .spec-link {
+      font-size: 0.8rem;
+      color: var(--accent);
+      text-decoration: underline;
+    }
+
+    .empty {
+      padding: 28px 16px;
+      text-align: center;
+      border-radius: 8px;
+      background: var(--pass-bg);
+      color: var(--pass);
+      font-weight: 600;
+    }
+
+    .status-line {
+      display: block;
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>gpu-a11y</h1>
+        <p>1.6 MB int8 semantic accessibility auditor running 100% locally in your browser.</p>
+      </div>
+      <div class="pills">
+        <span class="pill">Model: <strong id="model-status">loading…</strong></span>
+        <span class="pill">Backend: <strong id="backend-label">cpu</strong></span>
+        <span class="pill">Load: <strong id="load-ms">...</strong></span>
+      </div>
+    </header>
+
+    <form id="url-form" class="url-bar">
+      <label for="url-input">Test any URL</label>
+      <input
+        id="url-input"
+        type="url"
+        placeholder="https://nuxt.com/sponsors"
+        autocomplete="url"
+      >
+      <button type="submit" id="url-submit">Audit in browser</button>
+    </form>
+
+    <div class="toolbar">
+      <div class="btn-group" role="group" aria-label="Sample HTML presets">
+        <span class="group-label">Presets:</span>
+        <button type="button" data-preset="nuxt" aria-pressed="true">Real site defects</button>
+        <button type="button" data-preset="ecom" aria-pressed="false">E-commerce alt text</button>
+        <button type="button" data-preset="aria" aria-pressed="false">ARIA traps</button>
+        <button type="button" data-preset="clean" aria-pressed="false">Accessible page</button>
+      </div>
+
+      <div class="btn-group" role="group" aria-label="WCAG conformance level">
+        <span class="group-label">Level:</span>
+        <button type="button" data-level="all" aria-pressed="true">All</button>
+        <button type="button" data-level="aa" aria-pressed="false">WCAG AA</button>
+        <button type="button" data-level="a" aria-pressed="false">WCAG A</button>
+      </div>
+    </div>
+
+    <main class="grid">
+      <section class="panel" aria-labelledby="editor-heading">
+        <div class="panel-head">
+          <label id="editor-heading" for="html-input">Paste HTML snippet</label>
+          <span class="group-label">Runs locally on every edit</span>
+        </div>
+        <textarea id="html-input" spellcheck="false"></textarea>
+        <output id="audit-status" class="status-line" aria-live="polite">Initializing local int8 weights…</output>
+      </section>
+
+      <section class="panel" aria-labelledby="results-heading">
+        <div class="panel-head">
+          <h2 id="results-heading">Semantic findings</h2>
+          <span class="group-label" id="timing-badge">0.00 ms</span>
+        </div>
+
+        <div class="stats">
+          <div class="stat"><span class="val" id="stat-checked">0</span><span class="lbl">Checked</span></div>
+          <div class="stat fail"><span class="val" id="stat-fail">0</span><span class="lbl">Fail</span></div>
+          <div class="stat review"><span class="val" id="stat-review">0</span><span class="lbl">Review</span></div>
+          <div class="stat pass"><span class="val" id="stat-pass">0</span><span class="lbl">Pass</span></div>
+        </div>
+
+        <div id="findings-list" class="findings"></div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import { createBrowserAuditor, loadModelFromUrl } from '../dist/browser.mjs'
+
+    const PRESETS = {
+      nuxt: `<!-- Patterns axe-core passes, but break screen readers and voice control -->
+<header>
+  <button aria-label="Open navigation">Menu</button>
+  <button aria-label="copy button">Copy</button>
+  <nav><button aria-expanded="false">More</button></nav>
+</header>
+
+<main>
+  <a href="/modules/ui">5.8M</a>
+  <a href="https://github.com/nuxt/devtools">3.3K</a>
+  <a href="https://vercel.com">
+    <img src="/vercel.svg" alt="Vercel logo">
+    <span>Vercel</span>
+  </a>
+  <svg role="img" aria-label="Chart visualization"></svg>
+  <a href="https://nitro.unjs.io/deploy" aria-label="https://nitro.unjs.io/deploy">Read Nitro docs</a>
+</main>`,
+
+      ecom: `<main>
+  <a href="/"><img src="/logo.svg" alt="Banner Health"></a>
+  <button><img src="/icons/search.svg" alt="magnifying glass icon"></button>
+  <img src="/uploads/IMG_4821.JPG" alt="IMG_4821.JPG">
+  <img src="/hero.jpg" alt="A vibrant, high-resolution photograph showing a smiling customer holding a coffee cup in a cozy sunlit cafe.">
+  <a href="/privacy-policy">Terms of Service</a>
+  <a href="/blog/a">Learn more</a>
+  <a href="/blog/b">Learn more</a>
+  <a href="/blog/c">Learn more</a>
+</main>`,
+
+      aria: `<nav aria-label="Main navigation">
+  <a href="/pricing">Pricing</a>
+</nav>
+
+<dialog aria-label="Modal">
+  <h2>Billing Settings</h2>
+</dialog>
+
+<form>
+  <label for="phone">Phone number</label>
+  <input id="phone" aria-label="Phone number" placeholder="123 Main Street" aria-describedby="phone-err">
+  <p id="phone-err">Invalid input</p>
+</form>
+
+<div role="alert">Copied to clipboard</div>
+<div role="status" aria-live="polite">Done</div>`,
+
+      clean: `<header>
+  <a href="/"><img src="/logo.svg" alt="Banner Health"></a>
+  <nav aria-label="Primary">
+    <a href="/pricing">Pricing</a>
+    <button aria-expanded="false">More</button>
+  </nav>
+</header>
+
+<main>
+  <button aria-label="Search documentation"><img src="/icons/search.svg" alt=""></button>
+  <a href="https://vercel.com"><img src="/vercel.svg" alt=""><span>Vercel</span></a>
+  <a href="/docs/getting-started">Read the installation guide</a>
+  <p>Open <a href="http://localhost:3000">http://localhost:3000</a> in your browser.</p>
+  <div role="status" aria-live="polite">3 invoices exported to CSV.</div>
+</main>`,
+    }
+
+    const urlForm = document.getElementById('url-form')
+    const urlInput = document.getElementById('url-input')
+    const urlSubmit = document.getElementById('url-submit')
+    const htmlInput = document.getElementById('html-input')
+    const findingsList = document.getElementById('findings-list')
+    const modelStatus = document.getElementById('model-status')
+    const backendLabel = document.getElementById('backend-label')
+    const loadMsEl = document.getElementById('load-ms')
+    const timingBadge = document.getElementById('timing-badge')
+    const auditStatus = document.getElementById('audit-status')
+    const statChecked = document.getElementById('stat-checked')
+    const statFail = document.getElementById('stat-fail')
+    const statReview = document.getElementById('stat-review')
+    const statPass = document.getElementById('stat-pass')
+
+    let auditor = null
+    let activeLevel = 'all'
+    let activePageUrl = 'https://demo.local/'
+
+    function matchesLevel(wcag, level) {
+      if (level === 'all') return true
+      if (level === 'a') return wcag?.level === 'A'
+      return wcag?.level === 'A' || wcag?.level === 'AA'
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    }
+
+    function renderAudit(extraNote = '') {
+      if (!auditor) return
+      const html = htmlInput.value
+      const t0 = performance.now()
+      const report = auditor.auditHtml(html, { url: activePageUrl })
+      const elapsed = performance.now() - t0
+
+      const visibleFindings = report.findings.filter(f =>
+        f.outcome._tag === 'Flag' && matchesLevel(f.outcome.wcag, activeLevel),
+      )
+      const failCount = visibleFindings.filter(f => f.outcome.status === 'fail').length
+      const reviewCount = visibleFindings.filter(f => f.outcome.status === 'review').length
+      const passCount = Math.max(0, report.total - failCount - reviewCount)
+
+      statChecked.textContent = String(report.total)
+      statFail.textContent = String(failCount)
+      statReview.textContent = String(reviewCount)
+      statPass.textContent = String(passCount)
+      timingBadge.textContent = `${elapsed.toFixed(2)} ms in browser`
+      const suffix = extraNote ? ` (${extraNote})` : ''
+      auditStatus.textContent = `Checked ${report.total} elements locally in ${elapsed.toFixed(2)} ms: ${failCount} fail, ${reviewCount} review${suffix}.`
+
+      if (visibleFindings.length === 0) {
+        findingsList.innerHTML = `<div class="empty">0 semantic defects at level "${escapeHtml(activeLevel)}" (${report.total} elements checked).</div>`
+        return
+      }
+
+      findingsList.innerHTML = visibleFindings.map((finding) => {
+        const out = finding.outcome
+        const pct = Math.round(out.confidence * 100)
+        const wcag = out.wcag
+        const levelText = wcag
+          ? (wcag.sc ? `WCAG ${wcag.sc} · Level ${wcag.level}` : wcag.level)
+          : 'best-practice'
+        const specHtml = wcag
+          ? `<a class="spec-link" href="${escapeHtml(wcag.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(wcag.sc ? `WCAG 2.2 SC ${wcag.sc} ${wcag.title}` : wcag.title)}</a>`
+          : ''
+        return `
+          <article class="card ${out.status === 'review' ? 'review' : ''}">
+            <div class="card-top">
+              <span class="badge ${out.status === 'review' ? 'review' : 'fail'}">${escapeHtml(out.status)}</span>
+              <span>${escapeHtml(out.defect)}</span>
+              <span>[${escapeHtml(out.source)} ${pct}%]</span>
+              <span class="badge level">${escapeHtml(levelText)}</span>
+            </div>
+            <div class="spoken">Spoken as: "${escapeHtml(finding.input.accName)}" (${escapeHtml(finding.input.role)})</div>
+            <p class="reason">${escapeHtml(out.reason)}</p>
+            ${specHtml}
+          </article>
+        `
+      }).join('')
+    }
+
+    urlForm.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      const raw = urlInput.value.trim()
+      if (!raw) return
+      const target = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+      urlInput.value = target
+      urlSubmit.disabled = true
+      auditStatus.textContent = `Fetching HTML from ${target}…`
+      try {
+        const res = await fetch(`/api/fetch?url=${encodeURIComponent(target)}`)
+        const data = await res.json()
+        if (!res.ok) {
+          auditStatus.textContent = `Fetch error: ${data.error ?? res.statusText}`
+          return
+        }
+        document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', 'false'))
+        activePageUrl = data.finalUrl || target
+        htmlInput.value = data.html
+        renderAudit(`HTML fetched in ${data.fetchMs} ms, ${(data.bytes / 1024).toFixed(1)} KB`)
+      }
+      catch (err) {
+        auditStatus.textContent = `Fetch failed: ${err instanceof Error ? err.message : String(err)}`
+      }
+      finally {
+        urlSubmit.disabled = false
+      }
+    })
+
+    document.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-preset')
+        document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)))
+        activePageUrl = 'https://demo.local/'
+        htmlInput.value = PRESETS[key] ?? ''
+        renderAudit()
+      })
+    })
+
+    document.querySelectorAll('[data-level]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeLevel = btn.getAttribute('data-level') ?? 'all'
+        document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)))
+        renderAudit()
+      })
+    })
+
+    htmlInput.addEventListener('input', () => renderAudit())
+    htmlInput.value = PRESETS.nuxt
+
+    const tStart = performance.now()
+    const loaded = await loadModelFromUrl('../weights', { backend: 'cpu' })
+    const loadElapsed = performance.now() - tStart
+    if (loaded._tag !== 'Ok') {
+      modelStatus.textContent = 'failed'
+      auditStatus.textContent = `Could not load local weights: ${loaded.error.message}`
+    }
+    else {
+      auditor = createBrowserAuditor(loaded.value.model)
+      modelStatus.textContent = 'int8 ready'
+      backendLabel.textContent = loaded.value.backend
+      loadMsEl.textContent = `${loadElapsed.toFixed(0)} ms`
+      renderAudit()
+    }
+  </script>
+</body>
+</html>

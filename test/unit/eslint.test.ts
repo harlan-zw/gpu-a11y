@@ -19,6 +19,11 @@ describe('gpu-a11y/eslint JSX', () => {
       { code: '<img src="/divider.svg" alt="" />' },
       { code: '<button aria-label="Delete invoice" />' },
       { code: '<img src={dynamicSrc} alt={dynamicAlt} />' },
+      { code: '<button aria-expanded="false">More</button>' },
+      {
+        code: '<figure><img src="/c.png" alt="Quarterly revenue" /><figcaption>Quarterly revenue</figcaption></figure>',
+        options: [{ level: 'a' }],
+      },
     ],
     invalid: [
       {
@@ -27,6 +32,7 @@ describe('gpu-a11y/eslint JSX', () => {
       },
       {
         code: '<img src="/a.jpg" alt="IMG_0421.jpg" />',
+        options: [{ level: 'a' }],
         errors: [{ messageId: 'semanticDefect' }],
       },
       {
@@ -90,5 +96,6 @@ describe('gpu-a11y/oxlint', () => {
     })
 
     expect(reports.length).toBe(1)
+    expect((reports[0] as { data?: { wcag?: string } }).data?.wcag).toContain('WCAG 1.1.1 Level A')
   })
 })
