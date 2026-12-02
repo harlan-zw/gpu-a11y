@@ -49,7 +49,7 @@ export function auditWithModel(
   const mode = options?.mode ?? 'hybrid'
 
   const activeModel = options?.model ?? model
-  const isV9Arbiter = activeModel?.meta.format === 'm2v-colbert-film-int8-v9'
+  const isV9Arbiter = activeModel?.meta.format === 'm2v-colbert-film-int8-v9' || activeModel?.meta.format === 'm2v-colbert-film-int8-v10'
 
   if (mode !== 'model') {
     const ruleOutcome = auditRules(sample)
@@ -292,7 +292,7 @@ export async function auditBatchAsync(
   const pendingIndices: number[] = []
   const pendingInputs = []
 
-  const isV9Arbiter = model.meta.format === 'm2v-colbert-film-int8-v9'
+  const isV9Arbiter = model.meta.format === 'm2v-colbert-film-int8-v9' || model.meta.format === 'm2v-colbert-film-int8-v10'
 
   for (let i = 0; i < normalized.length; i++) {
     if (mode !== 'model') {

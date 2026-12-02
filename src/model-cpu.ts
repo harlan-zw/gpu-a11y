@@ -11,7 +11,7 @@ import type {
   SemanticModel,
   V4HeadName,
 } from './types.ts'
-import { extractCharHashesV4, extractV4Features, extractV8RuleFeatures, extractV9RuleFeatures, tokenizeUrlV8, tokenizeWordsV4 } from './features-v4.ts'
+import { extractCharHashesV4, extractV4Features, extractV8RuleFeatures, extractV9RuleFeatures, extractV10RuleFeatures, tokenizeUrlV8, tokenizeWordsV4 } from './features-v4.ts'
 import { sha256Hex } from './sha256.ts'
 
 export interface DecodedHeadWeights {
@@ -160,6 +160,7 @@ export function decodeModelWeights(meta: ModelMeta, rawBytes: Uint8Array): Resul
     meta.format !== 'm2v-film-resmlp-int8-v4'
     && meta.format !== 'm2v-colbert-film-int8-v8'
     && meta.format !== 'm2v-colbert-film-int8-v9'
+    && meta.format !== 'm2v-colbert-film-int8-v10'
   ) {
     return {
       _tag: 'Err',
@@ -186,7 +187,7 @@ export function decodeModelWeights(meta: ModelMeta, rawBytes: Uint8Array): Resul
   const char = readRowwiseInt8ToFloat32(view, rawBytes, pos, meta.charBuckets, meta.charDim)
   pos = char.nextOffset
 
-  const isColbert = meta.format === 'm2v-colbert-film-int8-v8' || meta.format === 'm2v-colbert-film-int8-v9'
+  const isColbert = meta.format === 'm2v-colbert-film-int8-v8' || meta.format === 'm2v-colbert-film-int8-v9' || meta.format === 'm2v-colbert-film-int8-v10'
   const textInDim = isColbert
     ? meta.wordDim * 7 + 11 + meta.charDim
     : meta.wordDim * 4 + 1 + meta.charDim
@@ -323,7 +324,7 @@ export function writeV4FeatureVectors(
   const vocab = meta.vocab
   const secondary = sample.secondaryText ?? sample.context?.adjacentVisibleTextNoSelf ?? ''
 
-  if (meta.format === 'm2v-colbert-film-int8-v8' || meta.format === 'm2v-colbert-film-int8-v9') {
+  if (meta.format === 'm2v-colbert-film-int8-v8' || meta.format === 'm2v-colbert-film-int8-v9' || meta.format === 'm2v-colbert-film-int8-v10') {
     const role = (sample.role || 'img').toLowerCase()
     const urlStr = role === 'button' ? '' : (sample.context?.urlHint ?? '')
     const w1 = tokenizeWordsV4(sample.primaryText).slice(0, 12).map(t => vocab[t] ?? 0)
@@ -332,9 +333,11 @@ export function writeV4FeatureVectors(
     const wl = tokenizeWordsV4(sample.context?.fieldsetLegend ?? '').slice(0, 12).map(t => vocab[t] ?? 0)
     const wt = tokenizeWordsV4(sample.context?.tableHeaders ?? '').slice(0, 12).map(t => vocab[t] ?? 0)
     const cHashes = extractCharHashesV4(sample.primaryText, meta.charBuckets).slice(0, 128)
-    const rf = meta.format === 'm2v-colbert-film-int8-v9'
-      ? extractV9RuleFeatures(sample)
-      : extractV8RuleFeatures(sample)
+    const rf = meta.format === 'm2v-colbert-film-int8-v10'
+      ? extractV10RuleFeatures(sample)
+      : meta.format === 'm2v-colbert-film-int8-v9'
+        ? extractV9RuleFeatures(sample)
+        : extractV8RuleFeatures(sample)
 
     const v1 = poolMatrixRows(w1, weights.wordMatrix, meta.wordDim, true)
     const v2 = poolMatrixRows(w2, weights.wordMatrix, meta.wordDim, true)

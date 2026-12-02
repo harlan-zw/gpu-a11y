@@ -1810,5 +1810,177 @@
         "fpr": 0.11
       }
     }
+  },
+  "v10.0-lite": {
+    "version": "v10.0-lite",
+    "timestamp": "2026-12-02T01:19:11.389Z",
+    "format": "m2v-colbert-film-int8-v10",
+    "sha256": "f5a938579864",
+    "payloadRawKb": 1870.1,
+    "payloadGzipKb": 1626.4,
+    "cpu50P50Ms": 5.021,
+    "cpu50P95Ms": 6.716,
+    "parityMaxProbDiff": 0.00000132,
+    "ece15": 0.0432,
+    "recallAt1PctFpr": 79.49,
+    "slices": {
+      "w3c-act": {
+        "total": 95,
+        "tp": 30,
+        "fp": 5,
+        "fn": 14,
+        "tn": 46,
+        "precision": 85.71,
+        "recall": 68.18,
+        "f1": 75.95,
+        "fpr": 9.8,
+        "reviewCount": 0
+      },
+      "accessguru": {
+        "total": 24,
+        "tp": 15,
+        "fp": 0,
+        "fn": 9,
+        "tn": 0,
+        "precision": 100,
+        "recall": 62.5,
+        "f1": 76.92,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "mozilla-alt": {
+        "total": 220,
+        "tp": 0,
+        "fp": 0,
+        "fn": 18,
+        "tn": 202,
+        "precision": 100,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "brand-and-context-traps": {
+        "total": 46,
+        "tp": 26,
+        "fp": 0,
+        "fn": 1,
+        "tn": 19,
+        "precision": 100,
+        "recall": 96.3,
+        "f1": 98.11,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "short-action-buttons": {
+        "total": 36,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 36,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "ALL-v3-385": {
+        "total": 385,
+        "tp": 71,
+        "fp": 5,
+        "fn": 42,
+        "tn": 267,
+        "precision": 93.42,
+        "recall": 62.83,
+        "f1": 75.13,
+        "fpr": 1.84,
+        "reviewCount": 0
+      },
+      "ALL-v4-421": {
+        "total": 421,
+        "tp": 71,
+        "fp": 5,
+        "fn": 42,
+        "tn": 303,
+        "precision": 93.42,
+        "recall": 62.83,
+        "f1": 75.13,
+        "fpr": 1.62,
+        "reviewCount": 0
+      },
+      "wcag:AA": {
+        "total": 166,
+        "tp": 66,
+        "fp": 2,
+        "fn": 12,
+        "tn": 86,
+        "precision": 97.06,
+        "recall": 84.62,
+        "f1": 90.41,
+        "fpr": 2.27,
+        "reviewCount": 0
+      },
+      "wcag:AAA": {
+        "total": 28,
+        "tp": 5,
+        "fp": 0,
+        "fn": 8,
+        "tn": 15,
+        "precision": 100,
+        "recall": 38.46,
+        "f1": 55.56,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "wcag:vision": {
+        "total": 227,
+        "tp": 0,
+        "fp": 3,
+        "fn": 22,
+        "tn": 202,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 1.46,
+        "reviewCount": 0
+      },
+      "head:aria-label": {
+        "total": 96,
+        "tp": 56,
+        "fp": 0,
+        "fn": 0,
+        "tn": 40,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100,
+        "fpr": 0,
+        "reviewCount": 0
+      },
+      "head:aria-description": {
+        "total": 88,
+        "tp": 39,
+        "fp": 0,
+        "fn": 9,
+        "tn": 40,
+        "precision": 100,
+        "recall": 81.25,
+        "f1": 89.66,
+        "fpr": 0,
+        "reviewCount": 2
+      },
+      "head:aria-live": {
+        "total": 88,
+        "tp": 43,
+        "fp": 0,
+        "fn": 5,
+        "tn": 40,
+        "precision": 100,
+        "recall": 89.58,
+        "f1": 94.51,
+        "fpr": 0,
+        "reviewCount": 2
+      }
+    },
+    "external": {}
   }
 }

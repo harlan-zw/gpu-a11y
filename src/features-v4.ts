@@ -1,3 +1,5 @@
+import type { LinkPurposeEvidence } from './types.ts'
+
 export type V4HeadName = 'accname' | 'aria-label' | 'aria-description' | 'aria-live'
 
 export const V4_HEAD_ORDER: readonly V4HeadName[] = [
@@ -22,6 +24,7 @@ export interface V4SampleInput {
     politeness?: string
     fieldsetLegend?: string
     tableHeaders?: string
+    linkPurpose?: LinkPurposeEvidence | boolean
   }
 }
 
@@ -384,6 +387,196 @@ export function extractV9RuleFeatures(sample: V4SampleInput): Float32Array {
 
   out[32] = softCodeId ? 1 : 0
   out[33] = softLabelInName ? 1 : 0
+  out[34] = softGenericInteractive ? 1 : 0
+  out[35] = softDuplicateInteractive ? 1 : 0
+  out[36] = softAiSlop ? 1 : 0
+  out[37] = softFilenameUrl ? 1 : 0
+  out[38] = softGenericLabel ? 1 : 0
+  out[39] = hardDetSignal ? 1 : 0
+  return out
+}
+
+const INVISIBLE_FORMAT_RE_V10 = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g
+const FILE_NAME_RE_V10 = /^[^\s<>]+\.(?:jpe?g|png|gif|bmp|svg|webp|tiff?|ico|avif|heic|pdf)(?:[?#]\S*)?$/i
+const API_SYMBOL_RE_V10 = /^(?:use|define|create|on|get|set|is|has|to|with)[A-Z][a-zA-Z0-9]*$/
+const UI_CODE_SUFFIX_RE_V10 = /(?:Icon|Img|Image|Logo|Banner|Btn|Button|Modal|Sidebar|Nav|Header|Footer)$/
+const TRAILING_COUNT_BADGE_RE_V10 = /\s+\d{1,3}$/
+const HAS_DIGIT_RE_V10 = /\d/
+const PAREN_HINT_RE_V10 = /\([^)]*\)/g
+const DIGIT_COMMA_RE_V10 = /(\d),(\d)/g
+const AMPERSAND_RE_V10 = /\s*&\s*/g
+const NON_ALNUM_CLEAN_RE_V10 = /[^a-z0-9\u00C0-\u024F\u3040-\u9FFF\s]+/g
+const KBD_SHORTCUT_SUFFIX_RE_V10 = /(?:\s+(?:ctrl|cmd|command|meta|alt|shift|[⌘⌃⌥])(?:\s?\+)?){1,3}\s*[a-z0-9/]$/i
+const TRAILING_SLASH_KEY_RE_V10 = /\s+\/$/
+const SINGLE_ALPHA_RE_V10 = /[a-z]/
+const LEADING_LETTER_RE_V10 = /^\p{L}/u
+
+const ROLE_ECHO_TERMS_V10: Record<string, Set<string>> = {
+  nav: new Set(['nav', 'navigation', 'navbar']),
+  navigation: new Set(['nav', 'navigation', 'navbar']),
+  button: new Set(['button', 'btn']),
+  link: new Set(['link', 'hyperlink']),
+  table: new Set(['table', 'grid']),
+  dialog: new Set(['dialog', 'modal', 'popup', 'popover', 'window']),
+  alertdialog: new Set(['dialog', 'modal', 'popup', 'alert']),
+  section: new Set(['section', 'region', 'area', 'container', 'panel']),
+  region: new Set(['section', 'region', 'area', 'container', 'panel']),
+  aside: new Set(['aside', 'sidebar', 'complementary']),
+  complementary: new Set(['aside', 'sidebar', 'complementary']),
+  banner: new Set(['banner']),
+  contentinfo: new Set(['footer', 'contentinfo']),
+}
+
+const STANDARD_CHROME_BUTTONS_V10 = new Set([
+  'close',
+  'cancel',
+  'submit',
+  'search',
+  'ok',
+  'back',
+  'next',
+  'previous',
+  'prev',
+  'save',
+  'done',
+  'dismiss',
+  'menu',
+  'play',
+  'pause',
+  'close (esc)',
+])
+
+function normV10(raw: string): string {
+  return (raw || '').normalize('NFKC').replace(INVISIBLE_FORMAT_RE_V10, '').replace(WS_RE, ' ').trim()
+}
+
+function deduplicateDoubledV10(s: string): string {
+  const words = s.split(' ')
+  if (words.length >= 2 && words.length % 2 === 0) {
+    const half = words.length / 2
+    const first = words.slice(0, half).join(' ')
+    if (first === words.slice(half).join(' '))
+      return first
+  }
+  return s
+}
+
+function normalizeLabelInNameV10(raw: string, stripExtras: boolean): string {
+  let s = normV10(raw).toLowerCase().replace(HTML_ENTITY_RE_V9, ' ').replace(DIGIT_COMMA_RE_V10, '$1$2').replace(AMPERSAND_RE_V10, ' and ')
+  if (stripExtras) {
+    s = s.replace(PAREN_HINT_RE_V10, ' ')
+      .replace(KBD_SHORTCUT_SUFFIX_RE_V10, '')
+      .replace(TRAILING_SLASH_KEY_RE_V10, '')
+  }
+  s = s.replace(NON_ALNUM_CLEAN_RE_V10, ' ').replace(WS_RE, ' ').trim()
+  return stripExtras ? deduplicateDoubledV10(s) : s
+}
+
+function isLabelInNameMismatchV10(name: string, visibleRaw: string): boolean {
+  if (!visibleRaw)
+    return false
+  const vis = normV10(visibleRaw)
+  if (!vis)
+    return false
+  const isDesc = name.split(' ').length >= 2 && LEADING_LETTER_RE_V10.test(name)
+  if (COMPACT_METRIC_RE_V9.test(vis) && (HAS_DIGIT_RE_V10.test(name) || isDesc))
+    return false
+  if (BARE_NUMERIC_RE_V9.test(vis) && isDesc)
+    return false
+  const nClean = normalizeLabelInNameV10(name, false)
+  const vFull = normalizeLabelInNameV10(vis, false)
+  const vStrip = normalizeLabelInNameV10(vis, true)
+  const vNoCount = vStrip.replace(TRAILING_COUNT_BADGE_RE_V10, '').trim()
+  if (!vStrip)
+    return false
+  if (vStrip.length === 1 && SINGLE_ALPHA_RE_V10.test(vStrip))
+    return false
+  if (vFull && ` ${nClean} `.includes(` ${vFull} `))
+    return false
+  if (vStrip && ` ${nClean} `.includes(` ${vStrip} `))
+    return false
+  if (vNoCount.length >= 2 && HAS_DIGIT_RE_V10.test(nClean) && ` ${nClean} `.includes(` ${vNoCount} `))
+    return false
+  if (nClean.split(' ').length >= 3 && vFull.startsWith(`${nClean} `))
+    return false
+  return true
+}
+
+/** Exact 40 deterministic v10 features aligned with `rules.ts` exemptions, matching `training/v10/features_v10.py`. */
+export function extractV10RuleFeatures(sample: V4SampleInput): Float32Array {
+  const base28 = extractV4Features(sample)
+  const out = new Float32Array(40)
+  out.set(base28, 0)
+
+  const role = (sample.role || 'img').toLowerCase()
+  const name = normV10(sample.primaryText || '')
+  const lower = name.toLowerCase()
+  const strippedLower = lower.replace(TRAILING_PUNCT_RE_V9, '').trim()
+  const ctx = sample.context ?? {}
+  const secondaryRaw = sample.secondaryText ?? ctx.adjacentVisibleTextNoSelf ?? ''
+  const adj = normV10(secondaryRaw)
+  const legend = normV10(ctx.fieldsetLegend || '')
+  const tbl = normV10(ctx.tableHeaders || '')
+  const url = normV10(ctx.urlHint || '')
+  const visibleRaw = normV10(ctx.visibleLabel || '')
+  const dup = Math.max(1, ctx.duplicateCount || 1)
+  const wc = name ? name.split(' ').length : 0
+  const isDownload = Boolean(ctx.isDownload)
+  const hasLinkPurpose = Boolean(ctx.linkPurpose)
+
+  const isUserHandle = role === 'link' && USER_PROFILE_URL_RE_V9.test(url)
+  const isDocsApi = role !== 'img' && API_SYMBOL_RE_V10.test(name) && !UI_CODE_SUFFIX_RE_V10.test(name)
+  const filenameHit = role === 'link' && !name.includes('<') ? FILE_NAME_RE_V10.test(name) : FILE_EXT_RE.test(name)
+  const isFilenameV10 = !isDownload && (filenameHit || CAMERA_RE.test(name) || RAW_URL_RE.test(name))
+  const isCodeIdV10 = (ANY_SNAKE_RE_V9.test(name) && !isUserHandle) || (CAMEL_CODE_RE.test(name) && !isDocsApi) || (role === 'img' && KEBAB_RE.test(name))
+  const isLabelMismatchV10 = isLabelInNameMismatchV10(name, visibleRaw)
+  const echoTerms = ROLE_ECHO_TERMS_V10[role]
+  const nameToks = tokenizeWordsV4(lower)
+  const hasRoleWordV10 = Boolean(echoTerms && nameToks.some(t => echoTerms.has(t)))
+
+  out[13] = isFilenameV10 ? 1 : 0
+  out[14] = isCodeIdV10 ? 1 : 0
+  out[17] = isLabelMismatchV10 ? 1 : 0
+  out[27] = hasRoleWordV10 ? 1 : 0
+
+  const legToks = new Set(tokenizeWordsV4(legend))
+  const ptToks = new Set(tokenizeWordsV4(name))
+  let legInter = 0
+  for (const t of ptToks) {
+    if (legToks.has(t))
+      legInter++
+  }
+
+  out[28] = legend ? 1 : 0
+  out[29] = legToks.size && ptToks.size ? legInter / Math.max(1, ptToks.size) : 0
+  out[30] = tbl ? 1 : 0
+  out[31] = role === 'img' && url.length >= 4 ? 1 : 0
+
+  const softGenericInteractive = !hasLinkPurpose && (role === 'link' || role === 'button')
+    && (GENERIC_INTERACTIVE_V9.has(lower) || (role === 'link' && GENERIC_LINK_ONLY_V9.has(lower)))
+
+  const softDuplicateInteractive = !hasLinkPurpose && (
+    (role === 'link' && url.length > 0 && ((dup >= 3 && wc <= 3) || (dup >= 2 && wc === 1)))
+    || (role === 'button' && dup >= 3 && wc <= 2 && !adj && !tbl && !STANDARD_CHROME_BUTTONS_V10.has(lower))
+  )
+
+  const softAiSlop = role === 'img' && (AI_SLOP_OPENER_RE_V9.test(name) || name.length > 180)
+  const softFilenameUrl = !isDownload && (
+    filenameHit
+    || CAMERA_RE.test(name)
+    || DATE_SEQ_RE_V9.test(name)
+    || HEX_HASH_RE_V9.test(name)
+    || RAW_URL_RE.test(name)
+  )
+  const softGenericLabel = (role === 'heading' && GENERIC_HEADING_V9.has(strippedLower))
+    || (role === 'input' && (GENERIC_WORDS.has(strippedLower) || GENERIC_INPUT_V9.has(strippedLower)))
+  const hardDetSignal = SYMBOLS_ONLY_RE_V9.test(name)
+    || OBJECT_LEAK_RE_V9.test(name)
+    || RAW_HTML_TAG_RE_V9.test(name)
+    || (role === 'img' && (base28[16] > 0.5 || GENERIC_WORDS.has(lower) || REDUNDANT_PREFIX_RE_V9.test(name)))
+
+  out[32] = isCodeIdV10 ? 1 : 0
+  out[33] = isLabelMismatchV10 ? 1 : 0
   out[34] = softGenericInteractive ? 1 : 0
   out[35] = softDuplicateInteractive ? 1 : 0
   out[36] = softAiSlop ? 1 : 0

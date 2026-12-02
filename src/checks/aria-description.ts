@@ -117,8 +117,8 @@ export function auditAriaDescriptionWithModel(
       context: { interactive: true },
     },
     {
-      failThreshold: options?.failThreshold ?? ARIA_DESCRIPTION_LITE_THRESHOLDS.failThreshold,
-      reviewThreshold: options?.reviewThreshold ?? ARIA_DESCRIPTION_LITE_THRESHOLDS.reviewThreshold,
+      failThreshold: options?.failThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-description']?.failThreshold : undefined) ?? ARIA_DESCRIPTION_LITE_THRESHOLDS.failThreshold,
+      reviewThreshold: options?.reviewThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-description']?.reviewThreshold : undefined) ?? ARIA_DESCRIPTION_LITE_THRESHOLDS.reviewThreshold,
     },
   ).outcome
 }
