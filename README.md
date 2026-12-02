@@ -18,16 +18,16 @@
 `axe-core` checks structure: does an `<img>` have `alt`, does a `<button>` have a name.
 It passes broken semantics like `alt="IMG_4821.jpg"`, `aria-label="magnifying glass icon"`, `<a href="/privacy">Terms of Service</a>`, `<nav aria-label="Main navigation">`, and `role="alert"` cookie banners.
 
-`gpu-a11y` runs a 1.4 MB local int8 model on CPU in ~5 ms per page (optional WebGPU deep mode), with zero API keys and zero cloud calls.
+`gpu-a11y` runs a 1.6 MB local int8 model on CPU in ~5 ms per page (optional WebGPU deep mode), with zero API keys and zero cloud calls.
 
 ## Features
 
 - 🔍 **Semantic defect coverage:** Catches bad alt text, visual icon descriptions, link/URL mismatches, ARIA role echoes, vague error messages, and abusive `role="alert"` banners.
-- ⚡ **5 ms per page, 100% local:** 1.43 MB gzipped int8 model on CPU by default (`4.73 ms` p50 per 50 elements), with zero network calls.
-- 📈 **Beats 27B zero-shot LLMs on blind web evals:** `89.0%` vs `65.2%` F1 on unseen Tranco domains (`22,000x` faster, `5.4x` lower calibration error).
-- 🛡️ **Zero-noise defaults:** `0.40%` FPR on W3C ARIA Practices (`2 / 498`) and `0.11%` FPR on Cognium safe suites (`1 / 946`).
+- ⚡ **5 ms per page, 100% local:** 1.59 MB gzipped int8 model on CPU by default (`5.02 ms` p50 per 50 elements), with zero network calls.
+- 📈 **Beats 27B zero-shot LLMs on blind web evals:** `89.7%` vs `65.2%` F1 on unseen Tranco domains (`15,000x` faster, `2.6x` lower calibration error).
+- 🛡️ **Real-web calibrated:** Cut neural false positives by `54.3%` across `12,411` untouched websites (`0.00%` FPR on `Tranco-10k` `aria-label`).
 - 🎮 **Optional WebGPU deep mode:** Escalate hard cases to a local ONNX cross-encoder (`0.90 ms/el` on AMD RDNA-4 WebGPU, `110x` faster than WASM; requires local `GPU_A11Y_MODEL_PATH`).
-- 🧩 **Works everywhere:** Unix-pipe CLI (`--json`, `--ci`, `--sarif`), ESLint 9+, Oxlint, Playwright/Chrome CDP, and `axe-core`.
+- 🧩 **Works everywhere:** Direct URL or Unix-pipe CLI (`--json`, `--ci`, `--sarif`), ESLint 9+, Oxlint, Playwright/Chrome CDP, and `axe-core`.
 - 🌍 **16-language page check:** Flags `<html lang>` mismatches against actual page prose.
 
 ## Install
@@ -40,10 +40,10 @@ pnpm add -D gpu-a11y
 
 ### CLI
 
-Pipe any URL or local HTML file into `gpu-a11y`, or pass files and directories:
+Audit any URL, pipe HTML over stdin, or pass local files and directories:
 
 ```bash
-curl -sL https://example.com | pnpm exec gpu-a11y
+pnpm dlx gpu-a11y https://example.com
 curl -sL https://example.com | pnpm exec gpu-a11y --json --ci
 pnpm exec gpu-a11y ./dist --ci
 pnpm exec gpu-a11y ./dist --sarif > gpu-a11y.sarif

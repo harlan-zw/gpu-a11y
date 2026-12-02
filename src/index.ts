@@ -99,7 +99,7 @@ export function auditAriaLive(input: AriaLiveInput, options?: AuditOptions): Aud
 
 /** Audit all 4 semantic ARIA checks (`accname`, `aria-label`, `aria-description`, `aria-live`) in an HTML string. */
 export function auditHtml(html: string, options?: AuditOptions): PageAuditReport {
-  return auditExtractedBatch(extractAllFromHtml(html), resolveModel(options), options)
+  return auditExtractedBatch(extractAllFromHtml(html, { url: options?.url }), resolveModel(options), options)
 }
 
 /** Audit all accessible names in a live DOM Document or Element. */
