@@ -13,6 +13,7 @@ export interface CliIo {
   stderr: (line: string) => void
   readStdin?: () => string
   stdinIsTTY?: boolean
+  fetchHtml?: (url: string) => Promise<string>
 }
 
 interface ParsedArgs {
@@ -32,10 +33,23 @@ interface ParsedArgs {
 }
 
 const VALID_CHECKS = new Set<V4HeadName>(['accname', 'aria-label', 'aria-description', 'aria-live'])
+const HTTP_URL_RE = /^https?:\/\//i
 
-const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specialists, 1.4 MB lite int8)
+function readPackageVersion(): string {
+  try {
+    const pkgPath = fileURLToPath(new URL('../package.json', import.meta.url))
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string }
+    return pkg.version ?? '0.2.1'
+  }
+  catch {
+    return '0.2.1'
+  }
+}
+
+const HELP_TEXT = `gpu-a11y: local semantic accessibility auditor (4 ARIA specialists, 1.6 MB lite int8)
 
 Usage:
+  gpu-a11y https://example.com [options]
   curl -sL https://example.com | gpu-a11y [options]
   gpu-a11y [check] <file-or-dir...> [options]
   gpu-a11y download-deep [--dtype q8|fp16|all] [--dir <path>] [--base-url <url>]
@@ -308,7 +322,7 @@ export function runCli(argv: string[], io?: CliIo): number {
     return 0
   }
   if (parsed.command === 'version') {
-    out.stdout('gpu-a11y 0.0.0')
+    out.stdout(`gpu-a11y ${readPackageVersion()}`)
     return 0
   }
 
@@ -392,6 +406,152 @@ export function runCli(argv: string[], io?: CliIo): number {
   return 0
 }
 
+async function defaultFetchHtml(url: string): Promise<string> {
+  const res = await fetch(url, {
+    headers: { 'user-agent': `gpu-a11y/${readPackageVersion()}` },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!res.ok)
+    throw new Error(`HTTP ${res.status} ${res.statusText}`.trim())
+  return await res.text()
+}
+
+function emitReports(parsed: ParsedArgs, fileReports: Array<{ file: string, report: PageAuditReport }>, out: CliIo): number {
+  const totalFailed = fileReports.reduce((sum, r) => sum + r.report.failed, 0)
+  const totalReview = fileReports.reduce((sum, r) => sum + r.report.review, 0)
+  const totalChecked = fileReports.reduce((sum, r) => sum + r.report.total, 0)
+  const totalMs = fileReports.reduce((sum, r) => sum + r.report.durationMs, 0)
+
+  if (parsed.json) {
+    out.stdout(JSON.stringify({
+      files: fileReports,
+      summary: {
+        files: fileReports.length,
+        checked: totalChecked,
+        failed: totalFailed,
+        review: totalReview,
+        durationMs: Number(totalMs.toFixed(3)),
+      },
+    }, null, 2))
+  }
+  else if (parsed.sarif) {
+    out.stdout(JSON.stringify(toSarif(fileReports), null, 2))
+  }
+  else {
+    for (const { file, report } of fileReports) {
+      for (const finding of report.findings)
+        out.stdout(formatFinding(file, finding))
+    }
+    out.stdout(`\ngpu-a11y: checked ${totalChecked} elements across ${fileReports.length} target(s) in ${totalMs.toFixed(2)} ms (${totalFailed} fail, ${totalReview} review)`)
+  }
+
+  if (parsed.ci && (totalFailed > 0 || (parsed.strict && totalReview > 0)))
+    return 1
+  return 0
+}
+
+/** Run the gpu-a11y CLI asynchronously, supporting `http://` and `https://` URL targets alongside local files and stdin. */
+export async function runCliAsync(argv: string[], io?: CliIo): Promise<number> {
+  const out: CliIo = io ?? {
+    stdout: line => process.stdout.write(`${line}\n`),
+    stderr: line => process.stderr.write(`${line}\n`),
+    readStdin: () => readFileSync(0, 'utf8'),
+    stdinIsTTY: Boolean(process.stdin.isTTY),
+  }
+
+  const parsed = parseArgs(argv)
+  if (parsed.error) {
+    out.stderr(`gpu-a11y: ${parsed.error}`)
+    return 1
+  }
+  if (parsed.command === 'download-deep')
+    return await runDownloadDeepCli(argv, out)
+  if (parsed.command === 'help') {
+    out.stdout(HELP_TEXT.trimEnd())
+    return 0
+  }
+  if (parsed.command === 'version') {
+    out.stdout(`gpu-a11y ${readPackageVersion()}`)
+    return 0
+  }
+
+  const stdinIsTTY = out.stdinIsTTY ?? (out.readStdin ? false : Boolean(process.stdin.isTTY))
+  const targets = parsed.targets.length > 0
+    ? parsed.targets
+    : (!stdinIsTTY ? ['-'] : [])
+
+  if (targets.length === 0) {
+    out.stdout(HELP_TEXT.trimEnd())
+    return 1
+  }
+
+  const fetchHtml = out.fetchHtml ?? defaultFetchHtml
+  const fileReports: Array<{ file: string, report: PageAuditReport }> = []
+  for (const target of targets) {
+    if (target === '-') {
+      const html = out.readStdin ? out.readStdin() : ''
+      fileReports.push({
+        file: 'stdin',
+        report: auditHtml(html, {
+          mode: parsed.rulesOnly ? 'rules' : 'hybrid',
+          failThreshold: parsed.failThreshold,
+          checks: parsed.checks,
+        }),
+      })
+      continue
+    }
+
+    if (HTTP_URL_RE.test(target)) {
+      let html: string
+      try {
+        html = await fetchHtml(target)
+      }
+      catch (err) {
+        out.stderr(`gpu-a11y: failed to fetch "${target}": ${err instanceof Error ? err.message : String(err)}`)
+        return 1
+      }
+      fileReports.push({
+        file: target,
+        report: auditHtml(html, {
+          url: target,
+          mode: parsed.rulesOnly ? 'rules' : 'hybrid',
+          failThreshold: parsed.failThreshold,
+          checks: parsed.checks,
+        }),
+      })
+      continue
+    }
+
+    let files: string[]
+    try {
+      files = collectHtmlFiles(target)
+    }
+    catch (err) {
+      out.stderr(`gpu-a11y: cannot read "${target}": ${err instanceof Error ? err.message : String(err)}`)
+      return 1
+    }
+
+    for (const file of files) {
+      const html = readFileSync(file, 'utf8')
+      fileReports.push({
+        file,
+        report: auditHtml(html, {
+          mode: parsed.rulesOnly ? 'rules' : 'hybrid',
+          failThreshold: parsed.failThreshold,
+          checks: parsed.checks,
+        }),
+      })
+    }
+  }
+
+  return emitReports(parsed, fileReports, out)
+}
+
+function hasUrlTarget(argv: string[]): boolean {
+  const parsed = parseArgs(argv)
+  return !parsed.error && parsed.command === 'check' && parsed.targets.some(t => HTTP_URL_RE.test(t))
+}
+
 async function readStdinAsync(): Promise<string> {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin)
@@ -422,11 +582,21 @@ function isDirectCliExec(): boolean {
 
 if (isDirectCliExec()) {
   const cliArgs = process.argv.slice(2)
-  if (cliArgs[0] === 'download-deep') {
-    runDownloadDeepCli(cliArgs).then((code) => {
+  if (cliArgs[0] === 'download-deep' || hasUrlTarget(cliArgs)) {
+    const stdinIsTTY = Boolean(process.stdin.isTTY)
+    const run = async (): Promise<number> => {
+      const stdinHtml = needsStdin(cliArgs, stdinIsTTY) ? await readStdinAsync() : undefined
+      return await runCliAsync(cliArgs, {
+        stdout: line => process.stdout.write(`${line}\n`),
+        stderr: line => process.stderr.write(`${line}\n`),
+        readStdin: stdinHtml !== undefined ? () => stdinHtml : undefined,
+        stdinIsTTY: stdinHtml !== undefined ? false : stdinIsTTY,
+      })
+    }
+    run().then((code) => {
       process.exitCode = code
     }).catch((err) => {
-      process.stderr.write(`gpu-a11y download-deep: ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`gpu-a11y: ${err instanceof Error ? err.message : String(err)}\n`)
       process.exitCode = 1
     })
   }

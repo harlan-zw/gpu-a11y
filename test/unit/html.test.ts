@@ -223,4 +223,30 @@ describe('auditHtml & axe adapter', () => {
     expect(check.evaluate(badImg)).toBe(false)
     expect(check.evaluate(goodImg)).toBe(true)
   })
+
+  it('skips Tailwind desktop-hidden spans in visibleLabel and deduplicates trailing-slash or same-origin links', () => {
+    const html = `
+      <a id="md-link" href="/docs/intro.md" aria-label="View as Markdown">
+        <span class="sm:hidden">Markdown</span>
+        <span class="hidden sm:inline">View as Markdown</span>
+      </a>
+      <button id="date-btn" aria-label="Date range: Last 28 days vs prev">
+        <span>Last 28 days</span>
+        <span class="hidden whitespace-nowrap">28d</span>
+        <span> vs prev</span>
+      </button>
+      <a id="g1" href="https://gscdump.com/">gscdump</a>
+      <a id="g2" href="https://gscdump.com">gscdump</a>
+      <a id="h1" href="/">Nuxt SEO</a>
+      <a id="h2" href="https://nuxtseo.com">Nuxt SEO</a>
+    `
+    const batch = extractAllFromHtml(html, { url: 'https://nuxtseo.com/docs/intro' })
+    expect(batch.accNames.find(a => a.selector === 'a#md-link')?.context.visibleLabel).toBe('View as Markdown')
+    expect(batch.accNames.find(a => a.selector === 'button#date-btn')?.context.visibleLabel).toBe('Last 28 days vs prev')
+    expect(batch.accNames.find(a => a.selector === 'a#g1')?.context.duplicateCount).toBe(1)
+    expect(batch.accNames.find(a => a.selector === 'a#h1')?.context.duplicateCount).toBe(1)
+
+    const report = auditHtml(html, { url: 'https://nuxtseo.com/docs/intro' })
+    expect(report.failed).toBe(0)
+  })
 })

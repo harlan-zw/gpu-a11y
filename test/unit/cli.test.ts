@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { runCli } from '../../src/cli.ts'
+import { runCli, runCliAsync } from '../../src/cli.ts'
 
 const CLI_SRC = fileURLToPath(new URL('../../src/cli.ts', import.meta.url))
 
@@ -110,5 +110,25 @@ describe('gpu-a11y CLI', () => {
     const parsed = JSON.parse(result.stdout)
     expect(parsed.summary.failed).toBe(1)
     expect(parsed.files[0].report.findings[0].outcome.defect).toBe('visual-not-functional')
+  })
+
+  it('prints the real package version with --version and audits direct http(s) URLs in runCliAsync', async () => {
+    const versionOut: string[] = []
+    expect(runCli(['--version'], { stdout: l => versionOut.push(l), stderr: () => {} })).toBe(0)
+    expect(versionOut[0]).toMatch(/^gpu-a11y \d+\.\d+\.\d+/)
+    expect(versionOut[0]).not.toContain('0.0.0')
+
+    const lines: string[] = []
+    const errs: string[] = []
+    const code = await runCliAsync(['https://example.com/docs', '--json', '--ci'], {
+      stdout: l => lines.push(l),
+      stderr: l => errs.push(l),
+      fetchHtml: async () => '<a href="/">Home</a><a href="https://example.com/">Home</a>',
+    })
+    expect(code).toBe(0)
+    expect(errs).toEqual([])
+    const parsed = JSON.parse(lines.join('\n'))
+    expect(parsed.files[0].file).toBe('https://example.com/docs')
+    expect(parsed.summary.failed).toBe(0)
   })
 })

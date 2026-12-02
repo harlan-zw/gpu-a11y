@@ -254,6 +254,53 @@ function isHiddenNode(node: HtmlNode): boolean {
 }
 
 const SR_ONLY_CLASS_RE = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i
+const TW_DESKTOP_SHOW_RE = /^(?:sm|md|lg|xl|2xl):(?:inline|inline-block|inline-flex|inline-grid|block|flex|grid|table|table-cell|contents|list-item|flow-root)$/
+const TW_DESKTOP_HIDE_RE = /^(?:sm|md|lg|xl|2xl):hidden$/
+const BS_DESKTOP_SHOW_RE = /^d-(?:sm|md|lg|xl|xxl)-(?:inline|inline-block|inline-flex|block|flex|grid|table|table-cell)$/
+const BS_DESKTOP_HIDE_RE = /^d-(?:sm|md|lg|xl|xxl)-none$/
+const ABS_HTTP_RE = /^https?:\/\//i
+const TRAILING_SLASH_RE = /\/+$/
+
+function isDesktopHiddenClass(cls: string): boolean {
+  const tokens = cls.trim().split(WS_SPLIT_RE)
+  let hasHidden = false
+  let hasTwDesktopShow = false
+  let hasDNone = false
+  let hasBsDesktopShow = false
+  for (const tok of tokens) {
+    if (TW_DESKTOP_HIDE_RE.test(tok) || BS_DESKTOP_HIDE_RE.test(tok))
+      return true
+    if (tok === 'hidden')
+      hasHidden = true
+    else if (TW_DESKTOP_SHOW_RE.test(tok))
+      hasTwDesktopShow = true
+    else if (tok === 'd-none')
+      hasDNone = true
+    else if (BS_DESKTOP_SHOW_RE.test(tok))
+      hasBsDesktopShow = true
+  }
+  return (hasHidden && !hasTwDesktopShow) || (hasDNone && !hasBsDesktopShow)
+}
+
+function canonicalizeLinkTarget(href: string, pageUrl?: string): string {
+  const raw = href.trim()
+  if (!raw)
+    return ''
+  try {
+    const base = pageUrl && ABS_HTTP_RE.test(pageUrl) ? pageUrl : 'http://gpu-a11y.invalid/'
+    const u = new URL(raw, base)
+    if (u.protocol === 'http:' || u.protocol === 'https:') {
+      const path = u.pathname.replace(TRAILING_SLASH_RE, '') || '/'
+      if ((pageUrl && ABS_HTTP_RE.test(pageUrl)) || ABS_HTTP_RE.test(raw))
+        return `${u.origin.toLowerCase()}${path}${u.search}${u.hash}`
+      return `${path}${u.search}${u.hash}`
+    }
+  }
+  catch {
+    // Non-URL href (for example malformed URI): fall through to trimmed string normalization.
+  }
+  return raw.replace(TRAILING_SLASH_RE, '') || '/'
+}
 
 function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, skipNonSpoken = false, skipChildButtons = false): string {
   const parts: string[] = []
@@ -265,7 +312,7 @@ function collectVisibleText(node: HtmlNode, exclude?: HtmlNode, maxChars = 600, 
       return
     if (skipChildButtons && cur !== node && (cur.tag === 'button' || (cur.attrs.role ?? '').toLowerCase() === 'button'))
       return
-    if (skipNonSpoken && (cur.tag === 'kbd' || (cur.attrs.class && SR_ONLY_CLASS_RE.test(cur.attrs.class))))
+    if (skipNonSpoken && (cur.tag === 'kbd' || (cur.attrs.class && (SR_ONLY_CLASS_RE.test(cur.attrs.class) || isDesktopHiddenClass(cur.attrs.class)))))
       return
     for (const child of cur.children) {
       if (len >= maxChars)
@@ -628,7 +675,7 @@ function findAdjacentInlineError(node: HtmlNode): string | undefined {
 }
 
 /** Extract all 4 specialist check targets (`accname`, `aria-label`, `aria-description`, `aria-live`) from an HTML string. */
-export function extractAllFromHtml(html: string): ExtractedAuditBatch {
+export function extractAllFromHtml(html: string, options?: { url?: string }): ExtractedAuditBatch {
   const root = parseHtml(html)
   const pageTitle = findPageTitle(root)
   const pageLang = findPageLang(root)
@@ -892,7 +939,10 @@ export function extractAllFromHtml(html: string): ExtractedAuditBatch {
         targets = new Set<string>()
         targetSets.set(key, targets)
       }
-      targets.add(item.context.urlHint || `${item.selector ?? 'el'}@${item.line ?? 0}`)
+      const targetKey = item.role === 'link' && item.context.urlHint
+        ? canonicalizeLinkTarget(item.context.urlHint, options?.url)
+        : (item.context.urlHint || `${item.selector ?? 'el'}@${item.line ?? 0}`)
+      targets.add(targetKey)
     }
   }
 

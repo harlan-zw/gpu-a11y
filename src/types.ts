@@ -207,6 +207,8 @@ export interface AuditOptions {
   model?: SemanticModel
   /** Which specialist checks to run in page/HTML audits (default: all 4). */
   checks?: readonly V4HeadName[]
+  /** Page URL used to resolve and deduplicate relative link targets in HTML audits. */
+  url?: string
 }
 
 export interface ElementAuditEntry {
