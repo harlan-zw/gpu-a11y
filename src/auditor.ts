@@ -16,6 +16,7 @@ import { auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
 import { auditRules, hasLinkPurposeEvidence, normalizeAccNameInput, SOFT_ARBITER_RULES } from './rules.ts'
+import { attachWcag } from './wcag.ts'
 
 const ASCII_LATIN_RE = /[a-z]/i
 const ALL_CHECKS: readonly V4HeadName[] = ['accname', 'aria-label', 'aria-description', 'aria-live']
@@ -126,6 +127,7 @@ export function summarizeReport(
   const findings: ElementAuditEntry[] = []
 
   for (const entry of entries) {
+    entry.outcome = attachWcag(entry.outcome)
     if (entry.outcome.status === 'pass') {
       passed++
     }

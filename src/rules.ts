@@ -1,4 +1,5 @@
 import type { AccNameInput, AuditOutcome, DefectClass, NormalizedAccNameInput } from './types.ts'
+import { resolveWcagReference } from './wcag.ts'
 
 const WS_RE = /\s+/g
 const INVISIBLE_FORMAT_RE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g
@@ -8,6 +9,7 @@ const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dcim|photo|image|pic|screen\s*shot|capt
 const DATE_SEQ_RE = /^\d{6,8}[_-]\d{1,4}$/
 const HEX_HASH_RE = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const RAW_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i
+const LOCAL_DEV_URL_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/?$/i
 const SYMBOLS_ONLY_RE = /^[^\p{L}\p{N}]+$/u
 const OBJECT_LEAK_RE = /\[object\s+object\]/i
 const RAW_HTML_TAG_RE = /<\/?(?:em|strong|span|div|[abip]|br|img|svg|h[1-6])\b[^>]*>/i
@@ -34,6 +36,7 @@ const UI_CODE_SUFFIX_RE = /(?:Icon|Img|Image|Logo|Banner|Btn|Button|Modal|Sideba
 const ACTION_PREFIX_COLON_RE = /^(?:enlarge|open|view|show|preview|expand|copy|download)\s+(?:image|diagram|photo|screenshot|chart|prompt|code|snippet):/i
 const IMG_CAMEL_VAR_PREFIX_RE = /^[a-z]{2,}[A-Z][a-zA-Z0-9]*\s+(?:logo|avatar|icon|image|photo|banner)$/
 const REDUNDANT_PREFIX_RE = /^(?:(?:a|an)\s+|this\s+contains\s+an?\s+)?(?:image\s+(?:of|for)|picture\s+(?:of|for)|photo(?:graph)?\s+(?:of|for)|graphic\s+of|icon\s+of|illustration\s+of|screenshot\s+of)\b/i
+const REDUNDANT_MEDIA_SUFFIX_RE = /\s+(?:logo|avatar|icon|image|photo|picture|thumbnail|banner)$/i
 const TRAILING_INPUT_ROLE_RE = /\s+checkbox$/i
 const AI_SLOP_OPENER_RE = /^(?:a\s+(?:high[- ]resolution|photorealistic|minimalist|vibrant|detailed|stunning|close[- ]up|wide[- ]angle)\s+(?:photo(?:graph)?|image|illustration|render|depiction)|the\s+image\s+(?:shows|depicts|features|captures)|this\s+(?:image|photograph|picture)\s+(?:shows|depicts|features))/i
 const HTML_ENTITY_RE = /&(?:gt|lt|amp|quot|nbsp|times|divide|minus|plus|ndash|mdash|hellip|#x?[0-9a-f]+);/gi
@@ -301,6 +304,9 @@ const GENERIC_ALT = new Set([
   'default alt text',
   'screenshot image',
   'meta image',
+  'chart visualization',
+  'data visualization',
+  'graph visualization',
 ])
 
 const GENERIC_INTERACTIVE = new Set([
@@ -439,6 +445,7 @@ export function normalizeAccNameInput(input: AccNameInput): NormalizedAccNameInp
       enclosingText: ctx.enclosingText,
       linkPurpose: ctx.linkPurpose,
       lang: ctx.lang,
+      isDisclosure: ctx.isDisclosure,
     },
   }
 }
@@ -490,7 +497,7 @@ function flag(
   confidence = 0.95,
   status: 'fail' | 'review' = 'fail',
 ): AuditOutcome {
-  return { _tag: 'Flag', status, defect, confidence, reason, ruleId, source: 'rule' }
+  return { _tag: 'Flag', status, defect, confidence, reason, ruleId, source: 'rule', wcag: resolveWcagReference(ruleId, defect) }
 }
 
 /** Soft heuristic rules optionally delegated to a v9 neural arbiter in hybrid mode (empty by default so deterministic high-precision rules retain full recall). */
@@ -508,9 +515,10 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
     return pass(0.5, 'Empty accessible name is outside semantic audit scope')
   }
 
-  // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6).
+  // Respect download links where filenames can be valid accessible names (W3C ACT 9eb3f6), and local dev server URLs in tutorials.
   const filenamePattern = sample.role === 'link' && !name.includes('<') ? FILE_NAME_RE : FILE_EXT_RE
-  if (!sample.context.isDownload && (filenamePattern.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || RAW_URL_RE.test(name)))
+  const isRawUrl = RAW_URL_RE.test(name) && !(sample.role === 'link' && LOCAL_DEV_URL_RE.test(name))
+  if (!sample.context.isDownload && (filenamePattern.test(name) || CAMERA_NAME_RE.test(name) || DATE_SEQ_RE.test(name) || HEX_HASH_RE.test(name) || isRawUrl))
     return flag('filename-or-code', 'gpu-a11y/filename', 'Accessible name is a filename, camera ID, or raw URL')
 
   // Hyphenated slugs like "web-bot-auth" are valid link/heading text; user profile handles like "dr_red_dog" and JS/Vue API symbols like "useHead" on docs links/buttons/headings are valid text.
@@ -554,7 +562,8 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
   if (sample.role === 'img' && adj.length >= 4 && lower.length >= 4) {
     const adjClean = adj.replace(NON_ALNUM_RE, ' ').replace(WS_RE, ' ').trim()
     const nameClean = lower.replace(NON_ALNUM_RE, ' ').replace(WS_RE, ' ').trim()
-    const isExactCaption = lower === adj
+    const nameBase = nameClean.replace(REDUNDANT_MEDIA_SUFFIX_RE, '').trim()
+    const isExactCaption = lower === adj || (nameBase.length >= 3 && nameBase === adjClean)
     const isProportionalDuplicate = adj.length <= Math.min(220, Math.max(48, name.length * 2.5))
       && nameClean.length >= 4
       && isContiguousWordMatch(adjClean, nameClean)
@@ -595,8 +604,13 @@ export function auditRules(rawInput: AccNameInput): AuditOutcome {
 
   if (sample.role === 'link' || sample.role === 'button') {
     const hasLinkPurpose = hasLinkPurposeEvidence(sample)
-    if (!hasLinkPurpose && (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && (GENERIC_LINK_ONLY.has(lower) || isContextualLinkLabel(name)))))
+    const isNavMoreDisclosure = sample.role === 'button' && lower === 'more' && Boolean(sample.context.isDisclosure)
+    if (!hasLinkPurpose && !isNavMoreDisclosure && (GENERIC_INTERACTIVE.has(lower) || (sample.role === 'link' && (GENERIC_LINK_ONLY.has(lower) || isContextualLinkLabel(name)))))
       return flag('ambiguous-in-context', 'gpu-a11y/generic-interactive', 'Interactive control uses generic wording')
+
+    // Bare abbreviated stat-count links (e.g. "5.8M", "3.3K") lack link purpose without a unit or target name (WCAG 2.4.4).
+    if (sample.role === 'link' && sample.context.urlHint && !hasLinkPurpose && COMPACT_METRIC_RE.test(name))
+      return flag('ambiguous-in-context', 'gpu-a11y/bare-stat-link', 'Link accessible name exposes only an abbreviated number without unit or target')
 
     const wordCount = name.split(' ').length
 

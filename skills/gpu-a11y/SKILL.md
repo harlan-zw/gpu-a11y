@@ -5,17 +5,17 @@ description: Audit HTML, Playwright pages, Vue SFCs, and JSX/TSX for semantic ac
 
 # gpu-a11y
 
-Local semantic accessibility auditor (1.4 MB gzipped int8 model on CPU, ~5 ms per 50 elements, optional WebGPU deep mode).
+Local semantic accessibility auditor (1.6 MB gzipped int8 model on CPU, ~5 ms per 50 elements, optional WebGPU deep mode).
 `gpu-a11y` finds semantic bugs that structural tools like `axe-core` miss: filename alt text, icon descriptions, link/URL mismatches, role echoes, vague error descriptions, abusive `role="alert"` banners, and page `lang` mismatches.
 
-## CLI (pipe HTML or check files)
+## CLI (URLs, piped HTML, or local files)
 
-Pipe live or local HTML directly into `gpu-a11y` via stdin, or pass files and directories:
+Audit any live URL directly, pipe HTML via stdin, or pass files and directories:
 
 ```bash
-curl -sL https://example.com | pnpm exec gpu-a11y
+pnpm dlx gpu-a11y https://example.com
+pnpm dlx gpu-a11y https://example.com --level a --ci
 curl -sL https://example.com | pnpm exec gpu-a11y --json
-curl -sL https://example.com | pnpm exec gpu-a11y --ci --strict
 pnpm exec gpu-a11y ./dist --ci
 pnpm exec gpu-a11y ./dist --sarif > gpu-a11y.sarif
 ```
@@ -23,7 +23,8 @@ pnpm exec gpu-a11y ./dist --sarif > gpu-a11y.sarif
 Options:
 
 - `--json`: prints JSON with `files` and `summary` counts.
-- `--sarif`: prints SARIF v2.1.0 for GitHub code scanning.
+- `--sarif`: prints SARIF v2.1.0 with W3C `helpUri` links for GitHub code scanning.
+- `--level <a|aa|all>`: filters findings by WCAG conformance level (`a`, `aa`, or `all`).
 - `--ci`: exits with code 1 when `failed > 0`.
 - `--strict`: with `--ci`, also fails on low-confidence `review` items.
 - `--checks accname,aria-label`: runs a comma-separated subset of `accname`, `aria-label`, `aria-description`, `aria-live`.

@@ -48,6 +48,8 @@ export interface AccNameContext {
   linkPurpose?: LinkPurposeEvidence
   /** Nearest inherited BCP-47 `lang` attribute. */
   lang?: string
+  /** True when a button controls a disclosure/menu (`aria-expanded` or `aria-haspopup`). */
+  isDisclosure?: boolean
 }
 
 export interface AccNameInput {
@@ -94,6 +96,18 @@ export interface NormalizedAccNameInput {
 
 export type AuditStatus = 'pass' | 'review' | 'fail'
 export type AuditSource = 'rule' | 'model'
+export type WcagLevel = 'A' | 'AA' | 'best-practice'
+
+export interface WcagReference {
+  /** WCAG 2.2 Success Criterion number when normative (for example `2.5.3`). */
+  sc?: string
+  /** Short W3C criterion or guidance title. */
+  title: string
+  /** Conformance level (`A`, `AA`) or non-normative `best-practice` guidance. */
+  level: WcagLevel
+  /** Authoritative W3C WAI or WCAG 2.2 specification URL. */
+  url: string
+}
 
 export type AuditOutcome
   = | {
@@ -111,6 +125,8 @@ export type AuditOutcome
     reason: string
     ruleId: string
     source: AuditSource
+    /** Authoritative W3C WCAG 2.2 or WAI-ARIA reference for this finding. */
+    wcag?: WcagReference
   }
 
 export type Result<T, E>
