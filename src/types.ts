@@ -6,6 +6,7 @@ export type DefectClass
     | 'redundant-with-context'
     | 'visual-not-functional'
     | 'ai-slop-verbose'
+    | 'label-in-name-mismatch'
     | 'role-echo-in-label'
     | 'meaningless-landmark-or-dialog'
     | 'label-placeholder-contradiction'

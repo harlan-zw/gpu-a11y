@@ -44,6 +44,27 @@ export type { DecodedHeadWeights, DecodedWeights } from './model-cpu.ts'
 export { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
 export { sha256Hex } from './sha256.ts'
 export type * from './types.ts'
+export {
+  DEFAULT_V11_CALIBRATION,
+  isEnglishText,
+  logitsToV11Outcome,
+  parseV11Calibration,
+  serializeAccNameForV11,
+  serializeAriaDescriptionForV11,
+  serializeAriaLabelForV11,
+  serializeAriaLiveForV11,
+  serializeForV11,
+  softmaxTemperature,
+  V11_CLASSES,
+} from './v11.ts'
+export type {
+  V11AuditInput,
+  V11LogitsScore,
+  V11LogitsScorer,
+  V11ModelCalibration,
+  V11ModelMeta,
+  V11TaskCalibration,
+} from './v11.ts'
 export { attachWcag, resolveWcagReference } from './wcag.ts'
 export { createWebGpuModel, isWebGpuSupported, MLP_WGSL_SHADER } from './webgpu.ts'
 

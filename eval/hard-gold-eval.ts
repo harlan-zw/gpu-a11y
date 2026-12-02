@@ -11,7 +11,7 @@
 import type { AuditOutcome, ElementRole } from '../src/types.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createDeepAuditor } from '../src/deep.ts'
+import { createDeepAuditor, createUnifiedAuditor, isEnglishText } from '../src/deep.ts'
 import {
   auditAccName,
   auditAriaDescription,
@@ -101,6 +101,10 @@ function runLite(r: HardGoldRow): AuditOutcome {
 
 async function main(): Promise<void> {
   const runDeep = process.argv.includes('--deep')
+  const runV11 = process.argv.includes('--v11')
+  const v11Hybrid = process.argv.includes('--hybrid')
+  const v11DtypeArgIdx = process.argv.indexOf('--dtype')
+  const v11Dtype = (v11DtypeArgIdx !== -1 ? process.argv[v11DtypeArgIdx + 1] : 'fp16') as 'fp16' | 'q4' | 'q8' | 'fp32'
   const useTranco = process.argv.includes('--tranco')
   const gate = process.argv.includes('--gate')
   const dataPath = useTranco ? TRANCO_DATA_PATH : DEFAULT_DATA_PATH
@@ -199,6 +203,84 @@ async function main(): Promise<void> {
       console.log(formatLine('v8-lite (accname)', liteAcc))
       console.log(formatLine('v8-deep (accname)', deepAcc))
       console.log(`  Agreement: ${agree}/${accRows.length} (${(agree / accRows.length * 100).toFixed(2)}%)`)
+    }
+  }
+
+  if (runV11) {
+    const v11Dir = process.env.GPU_A11Y_V11_MODEL_PATH || DEEP_DIR
+    if (!v11Dir || !existsSync(v11Dir)) {
+      console.log(`\nSkipping --v11: set GPU_A11Y_V11_MODEL_PATH to a v11 ONNX model directory${v11Dir ? ` (not found at ${v11Dir})` : ''}`)
+    }
+    else {
+      const auditor = await createUnifiedAuditor({
+        modelPath: v11Dir,
+        device: 'cpu',
+        dtype: v11Dtype,
+        mode: v11Hybrid ? 'hybrid' : 'model',
+      })
+      const enRows = rows.filter((r) => {
+        if (r.head === 'page-title')
+          return false
+        const txt = r.accName ?? r.ariaLabel ?? r.description ?? r.text ?? ''
+        return isEnglishText(txt)
+      })
+      const batch = {
+        accNames: enRows.filter(r => r.head === 'accname').map(r => normalizeAccNameInput({
+          role: r.role as ElementRole,
+          accName: r.accName ?? '',
+          context: r.context,
+        })),
+        ariaLabels: enRows.filter(r => r.head === 'aria-label').map((r) => {
+          const fallbackCtx = typeof r.context?.adjacentVisibleTextNoSelf === 'string' ? r.context.adjacentVisibleTextNoSelf : ''
+          return {
+            role: r.role,
+            ariaLabel: r.ariaLabel ?? r.accName ?? '',
+            placeholderOrHeading: r.placeholderOrHeading ?? fallbackCtx,
+          }
+        }),
+        ariaDescriptions: enRows.filter(r => r.head === 'aria-description').map((r) => {
+          const fallbackCtx = typeof r.context?.adjacentVisibleTextNoSelf === 'string' ? r.context.adjacentVisibleTextNoSelf : ''
+          return {
+            description: r.description ?? r.accName ?? '',
+            fieldLabel: r.fieldLabel ?? fallbackCtx,
+          }
+        }),
+        ariaLives: enRows.filter(r => r.head === 'aria-live').map((r) => {
+          const fallbackPol = r.context?.politeness === 'assertive' ? 'assertive' : 'polite'
+          return {
+            text: r.text ?? r.accName ?? '',
+            politeness: r.politeness ?? fallbackPol,
+            role: r.role,
+          }
+        }),
+      }
+      const orderedGold: HardGoldRow[] = [
+        ...enRows.filter(r => r.head === 'accname'),
+        ...enRows.filter(r => r.head === 'aria-label'),
+        ...enRows.filter(r => r.head === 'aria-description'),
+        ...enRows.filter(r => r.head === 'aria-live'),
+      ]
+
+      const vt0 = performance.now()
+      const report = await auditor.auditBatch(batch)
+      const vms = performance.now() - vt0
+
+      const v11Overall = emptyMetrics()
+      const v11ByHead = new Map<string, Metrics>()
+      for (let i = 0; i < orderedGold.length; i++) {
+        const r = orderedGold[i]
+        const o = report.entries[i].outcome
+        recordMetric(v11Overall, o.status === 'fail', r.expectedFail, o.status === 'review')
+        const hm = v11ByHead.get(r.head) ?? emptyMetrics()
+        recordMetric(hm, o.status === 'fail', r.expectedFail, o.status === 'review')
+        v11ByHead.set(r.head, hm)
+      }
+
+      const modeTag = v11Hybrid ? 'HYBRID' : 'ZERO-RULES'
+      console.log(`\n================ v11 UNIFIED (${modeTag}, dtype=${v11Dtype}, N=${orderedGold.length}, ${vms.toFixed(0)} ms, ${(vms / Math.max(1, orderedGold.length)).toFixed(2)} ms/el) ================`)
+      console.log(formatLine(`OVERALL (v11 ${modeTag})`, v11Overall))
+      for (const [k, m] of [...v11ByHead.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+        console.log(formatLine(k, m))
     }
   }
 

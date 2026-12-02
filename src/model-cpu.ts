@@ -134,6 +134,8 @@ function describeDefect(defect: Exclude<DefectClass, 'ok'>): string {
       return 'Accessible name uses generic placeholder wording'
     case 'ai-slop-verbose':
       return 'Alt text is overly verbose or formulaic'
+    case 'label-in-name-mismatch':
+      return 'Accessible name does not contain the visible label text'
     case 'filename-or-code':
       return 'Accessible name looks like a filename or code identifier'
     case 'ambiguous-in-context':

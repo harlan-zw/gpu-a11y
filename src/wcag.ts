@@ -122,6 +122,7 @@ const BY_DEFECT: Record<Exclude<DefectClass, 'ok'>, WcagReference> = {
   'redundant-with-context': REF_WAI_DECORATIVE,
   'visual-not-functional': REF_SC_1_1_1,
   'ai-slop-verbose': REF_WAI_DECORATIVE,
+  'label-in-name-mismatch': REF_SC_2_5_3,
   'role-echo-in-label': REF_APG_NAMING,
   'meaningless-landmark-or-dialog': REF_SC_2_4_6,
   'label-placeholder-contradiction': REF_SC_2_4_6,

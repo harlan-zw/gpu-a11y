@@ -20,6 +20,7 @@ const deepIdx = process.argv.indexOf('--deep-model')
 const DEEP_MODEL_DIR = deepIdx !== -1 && process.argv[deepIdx + 1] ? resolve(process.argv[deepIdx + 1]) : undefined
 const dtypeIdx = process.argv.indexOf('--dtype')
 const DEEP_DTYPE = dtypeIdx !== -1 && process.argv[dtypeIdx + 1] ? process.argv[dtypeIdx + 1] : 'q8'
+const USE_V11 = process.argv.includes('--v11')
 
 function findOrtWebDist() {
   const direct = join(ROOT, 'node_modules/onnxruntime-web/dist')
@@ -88,6 +89,7 @@ import {
   loadWeightsFromUrl,
   normalizeAccNameInput,
   normalizeText,
+  serializeAccNameForV11,
 } from '/dist/browser.mjs'
 
 function serializeForDeep(raw) {
@@ -109,7 +111,7 @@ function serializeForDeep(raw) {
   return parts.join(' ')
 }
 
-window.__runBench = async (inputs, hasDeepModel, deepDtype) => {
+window.__runBench = async (inputs, hasDeepModel, deepDtype, useV11 = false) => {
   const webgpuAvailable = isWebGpuSupported()
   let adapterInfo = null
   if (webgpuAvailable) {
@@ -190,7 +192,7 @@ window.__runBench = async (inputs, hasDeepModel, deepDtype) => {
       if (env.backends?.onnx?.wasm) {
         env.backends.onnx.wasm.wasmPaths = '/vendor/ort/'
       }
-      const prompts = inputs.map(serializeForDeep)
+      const prompts = inputs.map(useV11 ? serializeAccNameForV11 : serializeForDeep)
       const order = prompts.map((_, i) => i).sort((a, b) => prompts[a].length - prompts[b].length)
 
       const tLoad0 = performance.now()
@@ -225,7 +227,7 @@ window.__runBench = async (inputs, hasDeepModel, deepDtype) => {
       // Compare against WASM CPU execution on first 32 elements for exact parity check
       const wasmPipe = await pipeline('text-classification', 'deep', {
         device: 'wasm',
-        dtype: deepDtype === 'fp16' ? 'fp16' : 'q8',
+        dtype: deepDtype,
       })
       const tWasm0 = performance.now()
       const wasmRaw = await wasmPipe(prompts.slice(0, 32), { top_k: null })
@@ -346,10 +348,11 @@ async function main() {
     })
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' })
     await page.waitForFunction(() => window.__ready === true)
-    const result = await page.evaluate(({ inputs, hasDeep, dtype }) => window.__runBench(inputs, hasDeep, dtype), {
+    const result = await page.evaluate(({ inputs, hasDeep, dtype, useV11 }) => window.__runBench(inputs, hasDeep, dtype, useV11), {
       inputs: TEST_INPUTS,
       hasDeep: Boolean(DEEP_MODEL_DIR),
       dtype: DEEP_DTYPE,
+      useV11: USE_V11,
     })
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   }

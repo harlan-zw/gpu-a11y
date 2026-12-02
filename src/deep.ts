@@ -10,10 +10,17 @@ import type {
   SemanticModel,
   V4HeadName,
 } from './types.ts'
+import type {
+  V11LogitsScore,
+  V11LogitsScorer,
+  V11ModelCalibration,
+} from './v11.ts'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { applyLinkPurposeEvidence, auditExtractedBatch, summarizeReport } from './auditor.ts'
-import { auditAriaDescriptionWithModel } from './checks/aria-description.ts'
+import { auditAriaDescriptionRules, auditAriaDescriptionWithModel } from './checks/aria-description.ts'
 import { auditAriaLabelRules, auditAriaLabelWithModel } from './checks/aria-label.ts'
-import { auditAriaLiveWithModel } from './checks/aria-live.ts'
+import { auditAriaLiveRules, auditAriaLiveWithModel } from './checks/aria-live.ts'
 import { auditPageLang } from './checks/page-lang.ts'
 import { auditPageTitle } from './checks/page-title.ts'
 import { extractFromChromeCdp } from './chrome.ts'
@@ -27,6 +34,18 @@ import {
 import { extractAllFromHtml } from './html.ts'
 import { loadDefaultModelSync } from './node-loader.ts'
 import { auditRules, normalizeAccNameInput, normalizeText } from './rules.ts'
+import {
+  DEFAULT_V11_CALIBRATION,
+  isEnglishText,
+  logitsToV11Outcome,
+  parseV11Calibration,
+  serializeAccNameForV11,
+  serializeAriaDescriptionForV11,
+  serializeAriaLabelForV11,
+  serializeAriaLiveForV11,
+  serializeForV11,
+  V11_CLASSES,
+} from './v11.ts'
 
 export interface DeepSpecialistScore {
   failProb: number
@@ -460,6 +479,321 @@ export async function createDeepAuditor(options: DeepAuditorOptions = {}): Promi
   }
 }
 
+export interface UnifiedAuditorOptions {
+  /** Local directory or Hugging Face repo ID containing v11 ONNX weights (`onnx/model_fp16.onnx` or `onnx/model_q4.onnx`) and tokenizer. */
+  modelPath?: string
+  /** Preferred execution device (`'webgpu'` | `'wasm'` | `'cpu'` | `'auto'`). */
+  device?: 'webgpu' | 'wasm' | 'cpu' | 'auto'
+  /** ONNX weight dtype (`'fp16'` | `'q4'` | `'q8'` | `'fp32'`). Defaults to `'fp16'`. */
+  dtype?: 'q4' | 'q8' | 'fp16' | 'fp32'
+  /**
+   * Execution mode:
+   * - `'model'` (default): pure zero-rules unified v11 Transformer across all 4 accessibility tasks.
+   * - `'hybrid'`: Layer 1 deterministic rules run first, then unresolved elements go to the unified v11 Transformer.
+   */
+  mode?: 'model' | 'hybrid'
+  /** Override per-task temperature and thresholds (auto-loaded from `gpu_a11y_v11_meta.json` when present in `modelPath`). */
+  calibration?: Partial<V11ModelCalibration>
+  /** Global fail threshold override across all tasks. */
+  failThreshold?: number
+  /** Global review threshold override across all tasks. */
+  reviewThreshold?: number
+  /** Maximum tokenizer sequence length (default `192`). */
+  maxLength?: number
+  /** Micro-batch size for length-sorted inference (default `16`). */
+  batchSize?: number
+  /** Skip non-English strings with Pass instead of running the English-only v11 model (default `true`). */
+  skipNonEnglish?: boolean
+  /** Optional custom logits scorer (for testing or custom ONNX runtimes). */
+  scorer?: V11LogitsScorer
+  /** Which checks to run (default: all 4). */
+  checks?: readonly V4HeadName[]
+}
+
+/**
+ * Create a raw-logit scorer backed by `@huggingface/transformers` (`AutoTokenizer` +
+ * `AutoModelForSequenceClassification`) for the unified 15-class v11 ModernBERT model.
+ */
+export async function createTransformersV11Scorer(
+  modelId: string,
+  options?: {
+    device?: 'webgpu' | 'wasm' | 'cpu'
+    dtype?: 'q4' | 'q8' | 'fp16' | 'fp32'
+    maxLength?: number
+    batchSize?: number
+  },
+): Promise<V11LogitsScorer> {
+  let transformers: any
+  try {
+    const modName = '@huggingface/transformers'
+    transformers = await import(/* @vite-ignore */ modName)
+  }
+  catch (err) {
+    throw new Error(
+      `gpu-a11y/deep requires optional peer "@huggingface/transformers": ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+
+  const device = options?.device ?? 'cpu'
+  const dtype = options?.dtype ?? 'fp16'
+  const maxLength = options?.maxLength ?? 192
+  const batchSize = options?.batchSize ?? 16
+  const isBrowser = typeof window !== 'undefined'
+  const isLocalPath = !isBrowser && (modelId.startsWith('/') || modelId.startsWith('./') || modelId.startsWith('../') || existsSync(modelId))
+
+  let modelKey = modelId
+  if (isLocalPath && transformers.env) {
+    const abs = resolve(modelId)
+    transformers.env.allowLocalModels = true
+    transformers.env.allowRemoteModels = false
+    transformers.env.localModelPath = dirname(abs)
+    modelKey = basename(abs)
+  }
+
+  const loadOpts = isLocalPath ? { local_files_only: true } : {}
+  const tokenizer = await transformers.AutoTokenizer.from_pretrained(modelKey, loadOpts)
+  const model = await transformers.AutoModelForSequenceClassification.from_pretrained(modelKey, {
+    ...loadOpts,
+    device: device === 'cpu' && isBrowser ? 'wasm' : device,
+    dtype,
+  })
+
+  return async (texts: readonly string[]): Promise<V11LogitsScore[]> => {
+    if (texts.length === 0)
+      return []
+    const order = texts.map((_, i) => i).sort((a, b) => texts[a].length - texts[b].length)
+    const results: V11LogitsScore[] = Array.from({ length: texts.length })
+    for (let start = 0; start < order.length; start += batchSize) {
+      const slice = order.slice(start, start + batchSize)
+      const batchTexts = slice.map(idx => texts[idx])
+      const inputs = tokenizer(batchTexts, {
+        padding: true,
+        truncation: true,
+        max_length: maxLength,
+      })
+      const output = await model(inputs)
+      const data = output.logits.data as Float32Array
+      const dims = output.logits.dims as number[]
+      const numClasses = dims.at(-1) ?? V11_CLASSES.length
+      for (let j = 0; j < slice.length; j++) {
+        results[slice[j]] = {
+          logits: Float32Array.from(data.subarray(j * numClasses, (j + 1) * numClasses)),
+        }
+      }
+    }
+    return results
+  }
+}
+
+function loadLocalV11Calibration(modelPath: string | undefined): V11ModelCalibration {
+  if (!modelPath || typeof window !== 'undefined')
+    return DEFAULT_V11_CALIBRATION
+  const metaPath = join(modelPath, 'gpu_a11y_v11_meta.json')
+  if (!existsSync(metaPath))
+    return DEFAULT_V11_CALIBRATION
+  try {
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8'))
+    return parseV11Calibration(parsed)
+  }
+  catch {
+    // Fallback to default calibration if metadata JSON cannot be parsed.
+    return DEFAULT_V11_CALIBRATION
+  }
+}
+
+/**
+ * Create a model-first unified v11 auditor powered by a single 15-class English Transformer
+ * across all 4 accessibility tasks (`accname`, `aria-label`, `aria-description`, `aria-live`).
+ *
+ * Defaults to `mode: 'model'` (zero deterministic rules at inference time).
+ */
+export async function createUnifiedAuditor(options: UnifiedAuditorOptions = {}): Promise<DeepAuditor> {
+  const device = resolveDevice(options.device)
+  const dtype = options.dtype ?? 'fp16'
+  const mode = options.mode ?? 'model'
+  const skipNonEnglish = options.skipNonEnglish ?? true
+  const modelPath = options.modelPath ?? (typeof process !== 'undefined' ? process.env?.GPU_A11Y_V11_MODEL_PATH : undefined)
+
+  if (!options.scorer && !modelPath) {
+    throw new Error('gpu-a11y/deep createUnifiedAuditor requires `modelPath`, `GPU_A11Y_V11_MODEL_PATH`, or an explicit `scorer`')
+  }
+
+  const baseCal = loadLocalV11Calibration(modelPath)
+  const calibration: V11ModelCalibration = {
+    'accname': { ...baseCal.accname, ...options.calibration?.accname },
+    'aria-label': { ...baseCal['aria-label'], ...options.calibration?.['aria-label'] },
+    'aria-description': { ...baseCal['aria-description'], ...options.calibration?.['aria-description'] },
+    'aria-live': { ...baseCal['aria-live'], ...options.calibration?.['aria-live'] },
+  }
+
+  const scorer: V11LogitsScorer = options.scorer ?? await createTransformersV11Scorer(modelPath!, {
+    device,
+    dtype,
+    maxLength: options.maxLength,
+    batchSize: options.batchSize,
+  })
+
+  async function auditBatch(
+    batch: ExtractedAuditBatch,
+    callOpts?: Pick<AuditOptions, 'checks' | 'failThreshold' | 'reviewThreshold'>,
+  ): Promise<PageAuditReport> {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const enabled = new Set<V4HeadName>(callOpts?.checks ?? options.checks ?? ALL_CHECKS)
+    const thresholdOverrides = {
+      failThreshold: callOpts?.failThreshold ?? options.failThreshold,
+      reviewThreshold: callOpts?.reviewThreshold ?? options.reviewThreshold,
+    }
+
+    interface Slot {
+      head: V4HeadName
+      input: ElementAuditEntry['input']
+      outcome?: AuditOutcome
+    }
+    const slots: Slot[] = []
+    const pendingSlotIdx: number[] = []
+    const pendingHead: V4HeadName[] = []
+    const pendingPrompts: string[] = []
+
+    const pushPending = (slotIdx: number, head: V4HeadName, primaryText: string, prompt: string): void => {
+      if (skipNonEnglish && !isEnglishText(primaryText)) {
+        slots[slotIdx].outcome = {
+          _tag: 'Pass',
+          status: 'pass',
+          defect: 'ok',
+          confidence: 1,
+          reason: 'Non-English text skipped by English-only v11 model',
+        }
+        return
+      }
+      pendingSlotIdx.push(slotIdx)
+      pendingHead.push(head)
+      pendingPrompts.push(prompt)
+    }
+
+    if (enabled.has('accname')) {
+      for (const raw of batch.accNames) {
+        const input = normalizeAccNameInput(raw)
+        const slotIdx = slots.length
+        slots.push({ head: 'accname', input })
+        if (mode === 'hybrid') {
+          const ruleOutcome = auditRules(input)
+          if (ruleOutcome._tag === 'Flag') {
+            slots[slotIdx].outcome = applyLinkPurposeEvidence(input, ruleOutcome)
+            continue
+          }
+        }
+        pushPending(slotIdx, 'accname', input.accName, serializeAccNameForV11(input))
+      }
+    }
+
+    if (enabled.has('aria-label')) {
+      for (const item of batch.ariaLabels) {
+        const input = normalizeAccNameInput({
+          role: item.role === 'input' ? 'input' : 'heading',
+          accName: item.ariaLabel,
+          selector: item.selector,
+          line: item.line,
+          context: { adjacentVisibleTextNoSelf: item.placeholderOrHeading ?? '' },
+        })
+        const slotIdx = slots.length
+        slots.push({ head: 'aria-label', input })
+        if (mode === 'hybrid') {
+          const ruleOutcome = auditAriaLabelRules(item)
+          if (ruleOutcome._tag === 'Flag') {
+            slots[slotIdx].outcome = ruleOutcome
+            continue
+          }
+        }
+        pushPending(slotIdx, 'aria-label', item.ariaLabel, serializeAriaLabelForV11(item))
+      }
+    }
+
+    if (enabled.has('aria-description')) {
+      for (const item of batch.ariaDescriptions) {
+        const input = normalizeAccNameInput({
+          role: 'input',
+          accName: item.description,
+          selector: item.selector,
+          line: item.line,
+          context: { adjacentVisibleTextNoSelf: item.fieldLabel },
+        })
+        const slotIdx = slots.length
+        slots.push({ head: 'aria-description', input })
+        if (mode === 'hybrid') {
+          const ruleOutcome = auditAriaDescriptionRules(item)
+          if (ruleOutcome._tag === 'Flag') {
+            slots[slotIdx].outcome = ruleOutcome
+            continue
+          }
+        }
+        pushPending(slotIdx, 'aria-description', item.description, serializeAriaDescriptionForV11(item))
+      }
+    }
+
+    if (enabled.has('aria-live')) {
+      for (const item of batch.ariaLives) {
+        const input = normalizeAccNameInput({
+          role: 'heading',
+          accName: item.text,
+          selector: item.selector,
+          line: item.line,
+          context: { politeness: item.politeness },
+        })
+        const slotIdx = slots.length
+        slots.push({ head: 'aria-live', input })
+        if (mode === 'hybrid') {
+          const ruleOutcome = auditAriaLiveRules(item)
+          if (ruleOutcome._tag === 'Flag') {
+            slots[slotIdx].outcome = ruleOutcome
+            continue
+          }
+        }
+        pushPending(slotIdx, 'aria-live', item.text, serializeAriaLiveForV11(item))
+      }
+    }
+
+    if (pendingPrompts.length > 0) {
+      const scored = await scorer(pendingPrompts)
+      for (let j = 0; j < pendingSlotIdx.length; j++) {
+        const slotIdx = pendingSlotIdx[j]
+        const head = pendingHead[j]
+        const { outcome } = logitsToV11Outcome(head, scored[j].logits, calibration[head], thresholdOverrides)
+        slots[slotIdx].outcome = outcome
+      }
+    }
+
+    const entries: ElementAuditEntry[] = slots.map(slot => ({
+      head: slot.head,
+      input: slot.input,
+      outcome: slot.outcome!,
+    }))
+    const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+    return summarizeReport(entries, device === 'webgpu' ? 'webgpu' : 'cpu', durationMs)
+  }
+
+  return {
+    backend: device === 'webgpu' ? 'webgpu' : 'cpu',
+    auditBatch,
+    auditHtml(html, callOpts) {
+      return auditBatch(extractAllFromHtml(html), callOpts)
+    },
+    async auditPage(page, callOpts) {
+      const cdp = await page.context().newCDPSession(page)
+      try {
+        const batch = await extractFromChromeCdp(cdp)
+        return await auditBatch(batch, callOpts)
+      }
+      finally {
+        if (cdp.detach) {
+          await cdp.detach().catch(() => {
+            // Ignorable: page may already be closed.
+          })
+        }
+      }
+    },
+  }
+}
+
 export { auditExtractedBatch }
 export {
   DEEP_ACCNAME_MANIFEST,
@@ -476,3 +810,23 @@ export type {
   DownloadDeepOptions,
   DownloadDeepSuccess,
 } from './deep-manifest.ts'
+export {
+  DEFAULT_V11_CALIBRATION,
+  isEnglishText,
+  logitsToV11Outcome,
+  parseV11Calibration,
+  serializeAccNameForV11,
+  serializeAriaDescriptionForV11,
+  serializeAriaLabelForV11,
+  serializeAriaLiveForV11,
+  serializeForV11,
+  V11_CLASSES,
+}
+export type {
+  V11AuditInput,
+  V11LogitsScore,
+  V11LogitsScorer,
+  V11ModelCalibration,
+  V11ModelMeta,
+  V11TaskCalibration,
+} from './v11.ts'
