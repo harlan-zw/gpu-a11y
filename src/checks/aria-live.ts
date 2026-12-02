@@ -155,8 +155,8 @@ export function auditAriaLiveWithModel(
       context: { politeness: input.politeness, interactive: false },
     },
     {
-      failThreshold: options?.failThreshold ?? ARIA_LIVE_LITE_THRESHOLDS.failThreshold,
-      reviewThreshold: options?.reviewThreshold ?? ARIA_LIVE_LITE_THRESHOLDS.reviewThreshold,
+      failThreshold: options?.failThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-live']?.failThreshold : undefined) ?? ARIA_LIVE_LITE_THRESHOLDS.failThreshold,
+      reviewThreshold: options?.reviewThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-live']?.reviewThreshold : undefined) ?? ARIA_LIVE_LITE_THRESHOLDS.reviewThreshold,
     },
   ).outcome
 

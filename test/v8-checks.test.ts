@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { auditPageLang, detectProseLanguage, normalizePrimaryLang } from '../src/checks/page-lang.ts'
 import { extractFromAxTreeNodes } from '../src/chrome.ts'
 import { serializeAccNameForDeep } from '../src/deep.ts'
-import { extractV8RuleFeatures, extractV9RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
+import { extractV8RuleFeatures, extractV9RuleFeatures, extractV10RuleFeatures, tokenizeUrlV8 } from '../src/features-v4.ts'
 import { extractAllFromHtml } from '../src/html.ts'
 import { auditAccName, auditAriaLabel, auditAriaLive, auditHtml, auditPageTitle, auditRules, loadDefaultModelSync } from '../src/index.ts'
 
@@ -324,7 +324,7 @@ describe('v9 7-class accname model and 40-dim arbiter features', () => {
     expect(loaded._tag).toBe('Ok')
     if (loaded._tag !== 'Ok')
       return
-    expect(loaded.value.meta.format).toBe('m2v-colbert-film-int8-v9')
+    expect(loaded.value.meta.format).toBe('m2v-colbert-film-int8-v10')
     expect(loaded.value.meta.heads.accname.classes).toContain('filename-or-code')
     expect(loaded.value.meta.heads.accname.classes).toContain('ambiguous-in-context')
 
@@ -385,5 +385,35 @@ describe('v9 7-class accname model and 40-dim arbiter features', () => {
     // Descriptive screenshot aria-label mentioning an example URL passes, while short leaked URLs still fail.
     expect(auditAriaLabel({ role: 'link', ariaLabel: 'Open full-size screenshot: Add custom connector dialog with the name gscdump and the URL https://gscdump.com/mcp' })._tag).toBe('Pass')
     expect(auditAriaLabel({ role: 'link', ariaLabel: 'Privacy Policy http://example.com/privacy.html' })._tag).toBe('Flag')
+  })
+
+  it('aligns v10 rule features with rules.ts exemptions and passes common real-web aria-labels', () => {
+    // Prose PDF mention on a link does not set filename feature; whole-link filename does.
+    const prosePdf = extractV10RuleFeatures({ role: 'link', primaryText: 'Download annual report.pdf', context: { urlHint: '/report.pdf' } })
+    expect(prosePdf[13]).toBe(0)
+    expect(prosePdf[37]).toBe(0)
+    const barePdf = extractV10RuleFeatures({ role: 'link', primaryText: 'report_2026.pdf', context: { urlHint: '/report_2026.pdf' } })
+    expect(barePdf[13]).toBe(1)
+    expect(barePdf[37]).toBe(1)
+
+    // Docs API symbols are exempted from code-id feature; UI suffixes still trigger it.
+    const docsApi = extractV10RuleFeatures({ role: 'link', primaryText: 'useSuspenseQuery', context: { urlHint: '/docs/api' } })
+    expect(docsApi[14]).toBe(0)
+    expect(docsApi[32]).toBe(0)
+    const uiCode = extractV10RuleFeatures({ role: 'button', primaryText: 'closeModalBtn' })
+    expect(uiCode[14]).toBe(1)
+    expect(uiCode[32]).toBe(1)
+
+    // Standard chrome buttons are exempted from softDuplicateInteractive; nav "Top Menu" is not a role echo.
+    const dupClose = extractV10RuleFeatures({ role: 'button', primaryText: 'Close', context: { duplicateCount: 6 } })
+    expect(dupClose[35]).toBe(0)
+    const navMenu = extractV10RuleFeatures({ role: 'nav', primaryText: 'Top Menu' })
+    expect(navMenu[27]).toBe(0)
+
+    // Common real-web aria-labels pass without role-substring or landmark false positives.
+    expect(auditAriaLabel({ role: 'a', ariaLabel: 'LinkedIn' })._tag).toBe('Pass')
+    expect(auditAriaLabel({ role: 'button', ariaLabel: 'Submit' })._tag).toBe('Pass')
+    expect(auditAriaLabel({ role: 'dialog', ariaLabel: 'Sidebar Menu' })._tag).toBe('Pass')
+    expect(auditAriaLabel({ role: 'nav', ariaLabel: 'Primary menu' })._tag).toBe('Pass')
   })
 })

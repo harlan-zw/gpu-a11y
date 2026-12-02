@@ -123,6 +123,8 @@ const COMPATIBLE_SLOT_PAIRS = new Set([
   'search:notes',
 ])
 
+const PERSONAL_INPUT_PLACEHOLDER_RE = /^(?:enter|type|input|provide)\s+your\b/i
+
 /** High-precision deterministic rules for `aria-label` defects (Layer 1). */
 export function auditAriaLabelRules(input: AriaLabelInput): AuditOutcome {
   const label = normalizeText(input.ariaLabel)
@@ -189,7 +191,8 @@ export function auditAriaLabelRules(input: AriaLabelInput): AuditOutcome {
     const placeholderSlot = inferSlotType(placeholder)
     if (labelSlot && placeholderSlot && labelSlot !== placeholderSlot) {
       const pairKey = `${labelSlot}:${placeholderSlot}`
-      if (!COMPATIBLE_SLOT_PAIRS.has(pairKey)) {
+      const isPersonalSearchMismatch = labelSlot === 'search' && PERSONAL_INPUT_PLACEHOLDER_RE.test(placeholder)
+      if (!COMPATIBLE_SLOT_PAIRS.has(pairKey) || isPersonalSearchMismatch) {
         return {
           _tag: 'Flag',
           status: 'fail',
@@ -256,8 +259,8 @@ export function auditAriaLabelWithModel(
       context: { interactive: input.role === 'button' || input.role === 'link' || input.role === 'input' },
     },
     {
-      failThreshold: options?.failThreshold ?? ARIA_LABEL_LITE_THRESHOLDS.failThreshold,
-      reviewThreshold: options?.reviewThreshold ?? ARIA_LABEL_LITE_THRESHOLDS.reviewThreshold,
+      failThreshold: options?.failThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-label']?.failThreshold : undefined) ?? ARIA_LABEL_LITE_THRESHOLDS.failThreshold,
+      reviewThreshold: options?.reviewThreshold ?? (activeModel.meta.format === 'm2v-colbert-film-int8-v10' ? activeModel.meta.heads['aria-label']?.reviewThreshold : undefined) ?? ARIA_LABEL_LITE_THRESHOLDS.reviewThreshold,
     },
   ).outcome
 
@@ -268,7 +271,7 @@ export function auditAriaLabelWithModel(
   // Guard: W3C APG recommends concise `<nav aria-label="Main">` / "Primary" / "Breadcrumbs" without repeating "navigation".
   if (
     outcome._tag === 'Flag'
-    && outcome.defect === 'meaningless-landmark-or-dialog'
+    && (outcome.defect === 'meaningless-landmark-or-dialog' || outcome.defect === 'role-echo-in-label')
     && (role === 'nav' || role === 'navigation')
     && VALID_NAV_LANDMARK_NAMES.has(labelLower)
   ) {
